@@ -13,6 +13,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { ApiError, getApiBaseUrl, mobileApi, setApiBaseUrl } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
+import { useTheme } from "@/lib/theme-context";
 import { COLORS } from "@/lib/format";
 import { Category } from "@/types";
 
@@ -32,6 +33,7 @@ const VOICE_LANGUAGES: { code: "gu" | "en" | "hi" | "auto"; label: string }[] = 
 
 export default function ProfileScreen() {
   const { user, logout, refreshUser } = useAuth();
+  const { theme, setTheme } = useTheme();
   const router = useRouter();
 
   const [fullName, setFullName] = useState(user?.full_name || "");
@@ -211,6 +213,29 @@ export default function ProfileScreen() {
               </TouchableOpacity>
             </>
           )}
+        </View>
+
+        {/* Theme Appearance */}
+        <View style={styles.card}>
+          <Text style={styles.cardTitle}>Theme & Appearance</Text>
+          <View style={styles.chipRow}>
+            <TouchableOpacity
+              style={[styles.chip, theme === "light" && styles.chipActive]}
+              onPress={() => setTheme("light")}
+            >
+              <Text style={[styles.chipText, theme === "light" && styles.chipTextActive]}>
+                ☀️ Light Theme
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.chip, theme === "dark" && styles.chipActive]}
+              onPress={() => setTheme("dark")}
+            >
+              <Text style={[styles.chipText, theme === "dark" && styles.chipTextActive]}>
+                🌙 Dark Theme
+              </Text>
+            </TouchableOpacity>
+          </View>
         </View>
 
         {/* Voice Language */}

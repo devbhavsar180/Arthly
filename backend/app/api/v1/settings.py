@@ -36,6 +36,7 @@ from app.schemas.settings import (
     DeleteAccountRequest,
     ProfileUpdateRequest,
     VoiceLanguageUpdateRequest,
+    ThemeUpdateRequest,
 )
 from app.services.backup import export_user_backup, restore_user_backup
 
@@ -114,6 +115,23 @@ def update_voice_language(
         db.add(settings)
 
     settings.preferred_voice_language = payload.preferred_voice_language
+    db.commit()
+    db.refresh(settings)
+    return UserSettingsOut.model_validate(settings)
+
+
+@router.put("/theme", response_model=UserSettingsOut)
+def update_theme(
+    payload: ThemeUpdateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    settings = db.query(UserSettings).filter(UserSettings.user_id == current_user.id).first()
+    if not settings:
+        settings = UserSettings(user_id=current_user.id)
+        db.add(settings)
+
+    settings.theme = payload.theme
     db.commit()
     db.refresh(settings)
     return UserSettingsOut.model_validate(settings)

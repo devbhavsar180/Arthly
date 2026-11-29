@@ -22,15 +22,15 @@ async def lifespan(_app: FastAPI):
     # Ensure tables exist when running in local dev without manual alembic invocation
     if settings.APP_ENV == "development":
         Base.metadata.create_all(bind=engine)
-    db = SessionLocal()
-    try:
-        seed_system_defaults(db)
-        seed_admin_from_env(db)
-        db.commit()
-    except Exception:
-        db.rollback()
-    finally:
-        db.close()
+        db = SessionLocal()
+        try:
+            seed_system_defaults(db)
+            seed_admin_from_env(db)
+            db.commit()
+        except Exception:
+            db.rollback()
+        finally:
+            db.close()
     logger.info("Application started in %s mode.", settings.APP_ENV)
     yield
     logger.info("Application shutting down.")

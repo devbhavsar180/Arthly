@@ -16,6 +16,13 @@ import {
   Search,
   UserCheck,
   UserX,
+  KeyRound,
+  Database,
+  ArrowUpDown,
+  Copy,
+  Check,
+  X,
+  AlertTriangle,
 } from "lucide-react";
 import {
   ResponsiveContainer,
@@ -31,33 +38,53 @@ import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import {
   AdminAnnouncementItem,
+  AdminBudgetRecordOut,
   AdminDashboardStats,
+  AdminTransactionRecordOut,
   AdminUserItem,
   AppConfigItem,
   SystemCategoryItem,
   TransactionType,
 } from "@/types";
 
-type AdminTab = "overview" | "users" | "categories" | "announcements" | "configs" | "logs";
+type AdminTab = "overview" | "users" | "records" | "categories" | "announcements" | "configs" | "logs";
 
 export default function AdminPanelPage() {
   const { user } = useAuth();
   const [tab, setTab] = useState<AdminTab>("overview");
   const [stats, setStats] = useState<AdminDashboardStats | null>(null);
+
+  // Users State
   const [users, setUsers] = useState<AdminUserItem[]>([]);
   const [userSearch, setUserSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
+  const [tempPasswordModal, setTempPasswordModal] = useState<{
+    userName: string;
+    tempPass: string;
+  } | null>(null);
+  const [copiedPass, setCopiedPass] = useState(false);
 
+  // Records Management State
+  const [recordSubTab, setRecordSubTab] = useState<"transactions" | "budgets">("transactions");
+  const [recordsLoading, setRecordsLoading] = useState(false);
+  const [adminTransactions, setAdminTransactions] = useState<AdminTransactionRecordOut[]>([]);
+  const [adminBudgets, setAdminBudgets] = useState<AdminBudgetRecordOut[]>([]);
+  const [txTypeFilter, setTxTypeFilter] = useState<string>("");
+  const [txSearch, setTxSearch] = useState<string>("");
+
+  // Categories State
   const [categories, setCategories] = useState<SystemCategoryItem[]>([]);
   const [newCatName, setNewCatName] = useState("");
   const [newCatType, setNewCatType] = useState<TransactionType>("EXPENSE");
   const [newCatColor, setNewCatColor] = useState("#2563EB");
 
+  // Announcements State
   const [announcements, setAnnouncements] = useState<AdminAnnouncementItem[]>([]);
   const [annTitle, setAnnTitle] = useState("");
   const [annMsg, setAnnMsg] = useState("");
   const [annSeverity, setAnnSeverity] = useState("info");
 
+  // Configs & Logs
   const [configs, setConfigs] = useState<AppConfigItem[]>([]);
   const [logs, setLogs] = useState<{ admin_logs: any[]; system_logs: any[] }>({
     admin_logs: [],
@@ -94,55 +121,108 @@ export default function AdminPanelPage() {
     }
   }, [user?.role, userSearch, statusFilter]);
 
+  const loadRecords = useCallback(async () => {
+    if (user?.role !== "ADMIN") return;
+    setRecordsLoading(true);
+    try {
+      if (recordSubTab === "transactions") {
+        const txs = await api.adminListTransactions({
+          type: txTypeFilter || undefined,
+          search: txSearch || undefined,
+          limit: 100,
+        });
+        setAdminTransactions(txs);
+      } else {
+        const bgts = await api.adminListBudgets({ limit: 100 });
+        setAdminBudgets(bgts);
+      }
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to load database records.");
+    } finally {
+      setRecordsLoading(false);
+    }
+  }, [user?.role, recordSubTab, txTypeFilter, txSearch]);
+
   useEffect(() => {
     loadAll();
   }, [loadAll]);
 
-  if (user && user.role !== "ADMIN") {
-    return (
-      <AppShell>
-        <div className="max-w-lg mx-auto mt-12 bg-white rounded-2xl border border-slate-200 p-8 text-center space-y-4 shadow-card">
-          <div className="w-12 h-12 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center mx-auto">
-            <Lock className="w-6 h-6" />
-          </div>
-          <h1 className="text-xl font-bold text-slate-900">Admin Access Required</h1>
-          <p className="text-sm text-slate-500">
-            This management console is strictly restricted to platform administrators.
-          </p>
-          <Link
-            href="/dashboard"
-            className="inline-flex px-5 py-2.5 rounded-xl bg-brand-600 text-white text-sm font-semibold hover:bg-brand-700"
-          >
-            Back to Dashboard
-          </Link>
-        </div>
-      </AppShell>
-    );
-  }
+  useEffect(() => {
+    if (tab === "records") {
+      loadRecords();
+    }
+  }, [tab, loadRecords]);
 
-  const handleToggleUserStatus = async (u: AdminUserItem) => {
+  // User Management Handlers
+  const handleToggleUserStatus = async (targetUser: AdminUserItem) => {
     try {
-      await api.updateAdminUserStatus(u.id, !u.is_active);
-      setFeedback(`Updated status for ${u.full_name}.`);
+      await api.updateAdminUserStatus(targetUser.id, !targetUser.is_active);
+      setFeedback(`User ${targetUser.full_name} status updated.`);
       await loadAll();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to update user status.");
     }
   };
 
-  const handleToggleRole = async (u: AdminUserItem) => {
-    const nextRole = u.role === "ADMIN" ? "USER" : "ADMIN";
-    if (!window.confirm(`Change role for ${u.full_name} to ${nextRole}?`)) return;
+  const handleResetPassword = async (targetUser: AdminUserItem) => {
+    if (!window.confirm(`Generate a secure temporary password for ${targetUser.full_name}?`)) {
+      return;
+    }
     try {
-      await api.updateAdminUserRole(u.id, nextRole);
-      setFeedback(`Updated role for ${u.full_name} to ${nextRole}.`);
-      await loadAll();
+      const res = await api.adminResetUserPassword(targetUser.id);
+      setTempPasswordModal({
+        userName: targetUser.full_name,
+        tempPass: res.temporary_password,
+      });
+      setCopiedPass(false);
+      setFeedback(`Temporary password generated for ${targetUser.full_name}.`);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to update user role.");
+      setError(err instanceof ApiError ? err.message : "Failed to reset password.");
     }
   };
 
-  const handleAddCategory = async (e: React.FormEvent) => {
+  const handleDeleteUser = async (targetUser: AdminUserItem) => {
+    if (
+      !window.confirm(
+        `PERMANENTLY DELETE user ${targetUser.full_name} (${targetUser.email}) and all their associated financial records? This action cannot be undone.`
+      )
+    ) {
+      return;
+    }
+    try {
+      await api.adminDeleteUser(targetUser.id);
+      setFeedback(`User ${targetUser.full_name} was deleted successfully.`);
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to delete user.");
+    }
+  };
+
+  // Record Deletion Handlers
+  const handleDeleteTransaction = async (txId: string) => {
+    if (!window.confirm("Are you sure you want to delete this transaction record?")) return;
+    try {
+      await api.adminDeleteTransaction(txId);
+      setFeedback("Transaction record deleted.");
+      loadRecords();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to delete transaction.");
+    }
+  };
+
+  const handleDeleteBudget = async (budgetId: string) => {
+    if (!window.confirm("Are you sure you want to delete this budget record?")) return;
+    try {
+      await api.adminDeleteBudget(budgetId);
+      setFeedback("Budget record deleted.");
+      loadRecords();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to delete budget.");
+    }
+  };
+
+  // Category Handlers
+  const handleCreateSystemCategory = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newCatName.trim()) return;
     try {
@@ -160,15 +240,6 @@ export default function AdminPanelPage() {
     }
   };
 
-  const handleToggleSystemCategory = async (c: SystemCategoryItem) => {
-    try {
-      await api.updateSystemCategory(c.id, { is_active: !c.is_active });
-      await loadAll();
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Could not toggle category.");
-    }
-  };
-
   const handleDeleteSystemCategory = async (id: string) => {
     try {
       await api.deleteSystemCategory(id);
@@ -179,6 +250,7 @@ export default function AdminPanelPage() {
     }
   };
 
+  // Broadcast Handler
   const handleBroadcast = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!annTitle.trim() || !annMsg.trim()) return;
@@ -197,21 +269,11 @@ export default function AdminPanelPage() {
     }
   };
 
-  const handleToggleConfig = async (cfg: AppConfigItem) => {
-    const nextVal = cfg.value === "true" ? "false" : cfg.value === "false" ? "true" : cfg.value;
-    try {
-      await api.updateAdminConfig(cfg.key, nextVal);
-      setFeedback(`Updated config ${cfg.key} = ${nextVal}.`);
-      await loadAll();
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Could not update config.");
-    }
-  };
-
   const tabs: { id: AdminTab; label: string; icon: React.ReactNode }[] = [
     { id: "overview", label: "Overview", icon: <ShieldCheck className="w-4 h-4" /> },
     { id: "users", label: "Users", icon: <Users className="w-4 h-4" /> },
-    { id: "categories", label: "Global Categories", icon: <Tags className="w-4 h-4" /> },
+    { id: "records", label: "Database Records", icon: <Database className="w-4 h-4" /> },
+    { id: "categories", label: "Categories", icon: <Tags className="w-4 h-4" /> },
     { id: "announcements", label: "Announcements", icon: <Megaphone className="w-4 h-4" /> },
     { id: "configs", label: "Feature Flags", icon: <Sliders className="w-4 h-4" /> },
     { id: "logs", label: "Audit Logs", icon: <Activity className="w-4 h-4" /> },
@@ -222,86 +284,117 @@ export default function AdminPanelPage() {
       <div className="space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <h1 className="text-2xl font-bold text-slate-900 tracking-tight">
+            <h1 className="text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
               Arthly Admin Control Center
             </h1>
-            <p className="text-sm text-slate-500">
-              Aggregate platform metrics, user access controls, global defaults, and feature flags
+            <p className="text-sm text-slate-500 dark:text-slate-400">
+              Platform metrics, user governance, database record management, and system audits
             </p>
           </div>
-          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-sage-50 border border-sage-200 text-sage-700 text-xs font-semibold">
+          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-sage-50 dark:bg-emerald-950/60 border border-sage-200 dark:border-emerald-800 text-sage-700 dark:text-emerald-300 text-xs font-semibold">
             <Lock className="w-3.5 h-3.5" />
-            Privacy Protected · Zero Raw Financial Access
+            RBAC Authenticated Admin Session
           </span>
         </div>
 
         {/* Navigation Tabs */}
-        <div className="flex flex-wrap gap-2 bg-white p-2 rounded-2xl border border-slate-200/80 shadow-card">
+        <div className="flex flex-wrap gap-2 bg-white dark:bg-slate-900 p-2 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-card">
           {tabs.map((t) => (
             <button
               key={t.id}
               onClick={() => setTab(t.id)}
               className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all ${
                 tab === t.id
-                  ? "bg-brand-600 text-white"
-                  : "text-slate-600 hover:bg-slate-50"
+                  ? "bg-brand-600 text-white shadow-xs"
+                  : "text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
               }`}
             >
               {t.icon}
-              {t.label}
+              <span>{t.label}</span>
             </button>
           ))}
         </div>
 
         {error && (
-          <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-sm text-rose-700 font-medium">
+          <div className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900 text-xs font-medium text-rose-700 dark:text-rose-300">
             {error}
           </div>
         )}
         {feedback && (
-          <div className="p-3.5 rounded-xl bg-sage-50 border border-sage-200 text-sm text-sage-700 font-medium">
+          <div className="p-3.5 rounded-xl bg-brand-50 dark:bg-brand-950/50 border border-brand-200 dark:border-brand-900 text-xs font-medium text-brand-800 dark:text-brand-300">
             {feedback}
           </div>
         )}
 
-        {/* Overview Tab */}
+        {/* 1. OVERVIEW TAB */}
         {tab === "overview" && stats && (
           <div className="space-y-6">
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
-              <StatTile label="Total Users" value={stats.total_users} />
-              <StatTile label="Active Users" value={stats.active_users} />
-              <StatTile label="Verified Mobile" value={`${stats.verified_mobile_rate}%`} />
-              <StatTile label="New (7 Days)" value={stats.new_registrations_7d} />
-              <StatTile label="Active (30d)" value={stats.active_last_30d} />
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+              <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-card">
+                <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Total Users</p>
+                <p className="text-2xl font-bold text-slate-900 dark:text-white mt-1">{stats.total_users}</p>
+                <p className="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold mt-0.5">
+                  +{stats.new_registrations_7d} this week
+                </p>
+              </div>
+              <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-card">
+                <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Active Users</p>
+                <p className="text-2xl font-bold text-emerald-600 dark:text-emerald-400 mt-1">{stats.active_users}</p>
+                <p className="text-[11px] text-slate-400 mt-0.5">{stats.active_last_30d} past 30 days</p>
+              </div>
+              <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-card">
+                <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Inactive Users</p>
+                <p className="text-2xl font-bold text-slate-500 mt-1">{stats.inactive_users ?? 0}</p>
+                <p className="text-[11px] text-slate-400 mt-0.5">Accounts disabled</p>
+              </div>
+              <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-card">
+                <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Transactions</p>
+                <p className="text-2xl font-bold text-brand-600 dark:text-brand-400 mt-1">
+                  {stats.total_transactions_count}
+                </p>
+                <p className="text-[11px] text-slate-400 mt-0.5">Total recorded</p>
+              </div>
+              <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-card">
+                <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Categories</p>
+                <p className="text-2xl font-bold text-indigo-600 dark:text-indigo-400 mt-1">
+                  {stats.total_categories_count ?? 0}
+                </p>
+                <p className="text-[11px] text-slate-400 mt-0.5">Global + Custom</p>
+              </div>
+              <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-card">
+                <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Bank Accounts</p>
+                <p className="text-2xl font-bold text-purple-600 dark:text-purple-400 mt-1">
+                  {stats.total_bank_accounts_count ?? 0}
+                </p>
+                <p className="text-[11px] text-slate-400 mt-0.5">Reconciled</p>
+              </div>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
-              <StatTile label="Transactions" value={stats.total_transactions_count} />
-              <StatTile label="Voice Entries" value={stats.total_voice_entries_count} />
-              <StatTile label="Screenshot Scans" value={stats.total_screenshots_count} />
-              <StatTile label="Bank Reconcil." value={stats.total_reconciliations_count} />
-              <StatTile label="Savings Goals" value={stats.total_goals_count} />
-              <StatTile label="Active Budgets" value={stats.total_budgets_count} />
-            </div>
-
-            <div className="bg-white rounded-2xl border border-slate-200/80 shadow-card p-6">
-              <h3 className="text-base font-bold text-slate-900 mb-4">
-                7-Day New User Registration Trend
-              </h3>
-              <div className="h-64">
+            {/* 7-Day Trend Chart */}
+            <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-card">
+              <h2 className="text-sm font-bold text-slate-900 dark:text-white mb-4">
+                7-Day New Registrations Trajectory
+              </h2>
+              <div className="h-64 w-full">
                 <ResponsiveContainer width="100%" height="100%">
                   <AreaChart data={stats.registration_trend}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
-                    <XAxis dataKey="date" tick={{ fontSize: 11, fill: "#64748B" }} />
-                    <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: "#64748B" }} />
+                    <defs>
+                      <linearGradient id="regGrad" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#2563EB" stopOpacity={0.4} />
+                        <stop offset="95%" stopColor="#2563EB" stopOpacity={0.0} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E2E8F0" />
+                    <XAxis dataKey="date" tick={{ fontSize: 11 }} />
+                    <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
                     <Tooltip />
                     <Area
                       type="monotone"
                       dataKey="count"
-                      name="New Users"
                       stroke="#2563EB"
-                      fill="#DBEAFE"
                       strokeWidth={2}
+                      fillOpacity={1}
+                      fill="url(#regGrad)"
                     />
                   </AreaChart>
                 </ResponsiveContainer>
@@ -310,117 +403,435 @@ export default function AdminPanelPage() {
           </div>
         )}
 
-        {/* Users Tab */}
+        {/* 2. USERS TAB */}
         {tab === "users" && (
-          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-card p-5 space-y-4">
-            <div className="flex flex-col sm:flex-row gap-3 justify-between">
-              <div className="relative flex-1 max-w-sm">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+          <div className="space-y-4">
+            <div className="flex flex-col sm:flex-row gap-3">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
+                  placeholder="Search by full name, email, or mobile..."
                   value={userSearch}
                   onChange={(e) => setUserSearch(e.target.value)}
-                  placeholder="Search name, email, or mobile..."
-                  className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 text-sm"
+                  className="w-full pl-10 pr-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-brand-500/20"
                 />
               </div>
               <select
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value)}
-                className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-slate-200"
               >
-                <option value="ALL">All Statuses</option>
-                <option value="ACTIVE">Active Only</option>
-                <option value="INACTIVE">Deactivated</option>
-                <option value="VERIFIED">Verified Mobile</option>
-                <option value="UNVERIFIED">Unverified Mobile</option>
+                <option value="ALL">All Accounts</option>
+                <option value="active">Active Only</option>
+                <option value="inactive">Inactive Only</option>
+                <option value="verified">Verified Mobile Only</option>
               </select>
             </div>
 
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-slate-100 text-slate-400 uppercase">
-                    <th className="py-2 pr-3">User</th>
-                    <th className="py-2 pr-3">Mobile</th>
-                    <th className="py-2 pr-3">Role</th>
-                    <th className="py-2 pr-3">Status</th>
-                    <th className="py-2 pr-3">Joined</th>
-                    <th className="py-2 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {users.map((u) => (
-                    <tr key={u.id}>
-                      <td className="py-3 pr-3">
-                        <p className="font-bold text-slate-900">{u.full_name}</p>
-                        <p className="text-slate-500">{u.email}</p>
-                      </td>
-                      <td className="py-3 pr-3">
-                        <span className="font-mono text-slate-700">
-                          {u.mobile_number || "—"}
-                        </span>{" "}
-                        {u.mobile_number && (
+            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-card overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-100 dark:border-slate-800 text-slate-500 font-semibold">
+                    <tr>
+                      <th className="px-4 py-3">User</th>
+                      <th className="px-4 py-3">Contact</th>
+                      <th className="px-4 py-3">Role</th>
+                      <th className="px-4 py-3">Status</th>
+                      <th className="px-4 py-3">Registered</th>
+                      <th className="px-4 py-3 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {users.map((u) => (
+                      <tr key={u.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                        <td className="px-4 py-3 font-semibold text-slate-900 dark:text-white">
+                          {u.full_name}
+                        </td>
+                        <td className="px-4 py-3">
+                          <p className="text-slate-800 dark:text-slate-200">{u.email}</p>
+                          <p className="text-slate-400 font-mono text-[11px]">{u.mobile_number || "—"}</p>
+                        </td>
+                        <td className="px-4 py-3">
                           <span
-                            className={`ml-1 px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                              u.mobile_verified
-                                ? "bg-sage-50 text-sage-700"
-                                : "bg-amber-50 text-amber-700"
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                              u.role === "ADMIN"
+                                ? "bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300"
+                                : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
                             }`}
                           >
-                            {u.mobile_verified ? "Verified" : "Unverified"}
+                            {u.role}
                           </span>
-                        )}
-                      </td>
-                      <td className="py-3 pr-3">
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                            u.role === "ADMIN"
-                              ? "bg-indigo-50 text-indigo-700"
-                              : "bg-slate-100 text-slate-700"
-                          }`}
-                        >
-                          {u.role}
-                        </span>
-                      </td>
-                      <td className="py-3 pr-3">
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                            u.is_active
-                              ? "bg-sage-50 text-sage-700"
-                              : "bg-rose-50 text-rose-700"
-                          }`}
-                        >
-                          {u.is_active ? "Active" : "Disabled"}
-                        </span>
-                      </td>
-                      <td className="py-3 pr-3 text-slate-500">
-                        {new Date(u.created_at).toLocaleDateString()}
-                      </td>
-                      <td className="py-3 text-right space-x-2">
-                        <button
-                          onClick={() => handleToggleUserStatus(u)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 font-semibold text-slate-700 hover:bg-slate-50"
-                        >
-                          {u.is_active ? (
-                            <>
-                              <UserX className="w-3.5 h-3.5 text-rose-600" />
-                              Disable
-                            </>
-                          ) : (
-                            <>
-                              <UserCheck className="w-3.5 h-3.5 text-sage-600" />
-                              Activate
-                            </>
-                          )}
-                        </button>
-                        <button
-                          onClick={() => handleToggleRole(u)}
-                          className="px-2.5 py-1 rounded-lg border border-slate-200 font-semibold text-indigo-700 hover:bg-indigo-50"
-                        >
-                          Make {u.role === "ADMIN" ? "USER" : "ADMIN"}
-                        </button>
-                      </td>
+                        </td>
+                        <td className="px-4 py-3">
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                              u.is_active
+                                ? "bg-emerald-50 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300"
+                                : "bg-rose-50 dark:bg-rose-950 text-rose-700 dark:text-rose-300"
+                            }`}
+                          >
+                            {u.is_active ? "Active" : "Disabled"}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-slate-400 font-mono text-[11px]">
+                          {new Date(u.created_at).toLocaleDateString()}
+                        </td>
+                        <td className="px-4 py-3 text-right space-x-1 whitespace-nowrap">
+                          {/* Toggle Active */}
+                          <button
+                            type="button"
+                            onClick={() => handleToggleUserStatus(u)}
+                            className={`p-1.5 rounded-lg text-xs font-semibold ${
+                              u.is_active
+                                ? "text-slate-500 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/40"
+                                : "text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/40"
+                            }`}
+                            title={u.is_active ? "Deactivate User" : "Activate User"}
+                          >
+                            {u.is_active ? <UserX className="w-4 h-4" /> : <UserCheck className="w-4 h-4" />}
+                          </button>
+
+                          {/* Reset Password */}
+                          <button
+                            type="button"
+                            onClick={() => handleResetPassword(u)}
+                            className="p-1.5 rounded-lg text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950/40"
+                            title="Generate Temporary Password"
+                          >
+                            <KeyRound className="w-4 h-4" />
+                          </button>
+
+                          {/* Delete User */}
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteUser(u)}
+                            className="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                            title="Delete User"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* 3. DATABASE RECORDS TAB */}
+        {tab === "records" && (
+          <div className="space-y-4">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex gap-2 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                <button
+                  type="button"
+                  onClick={() => setRecordSubTab("transactions")}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                    recordSubTab === "transactions"
+                      ? "bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs"
+                      : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                  }`}
+                >
+                  Transactions Records ({adminTransactions.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRecordSubTab("budgets")}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                    recordSubTab === "budgets"
+                      ? "bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs"
+                      : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                  }`}
+                >
+                  Budget Limits ({adminBudgets.length})
+                </button>
+              </div>
+
+              {recordSubTab === "transactions" && (
+                <div className="flex items-center gap-2">
+                  <select
+                    value={txTypeFilter}
+                    onChange={(e) => setTxTypeFilter(e.target.value)}
+                    className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium"
+                  >
+                    <option value="">All Types</option>
+                    <option value="EXPENSE">Expense Only</option>
+                    <option value="INCOME">Income Only</option>
+                  </select>
+                  <input
+                    type="text"
+                    placeholder="Filter description..."
+                    value={txSearch}
+                    onChange={(e) => setTxSearch(e.target.value)}
+                    className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                  />
+                </div>
+              )}
+            </div>
+
+            {recordsLoading ? (
+              <div className="p-8 text-center text-slate-400 text-xs">Loading database records...</div>
+            ) : recordSubTab === "transactions" ? (
+              <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-card overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-100 dark:border-slate-800 text-slate-500 font-semibold">
+                      <tr>
+                        <th className="px-4 py-3">Date</th>
+                        <th className="px-4 py-3">User</th>
+                        <th className="px-4 py-3">Type</th>
+                        <th className="px-4 py-3">Category</th>
+                        <th className="px-4 py-3">Description</th>
+                        <th className="px-4 py-3">Amount</th>
+                        <th className="px-4 py-3 text-right">Delete</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {adminTransactions.map((tx) => (
+                        <tr key={tx.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                          <td className="px-4 py-3 font-mono text-[11px] text-slate-500">{tx.date}</td>
+                          <td className="px-4 py-3 font-semibold text-slate-900 dark:text-white">
+                            {tx.user_name || tx.user_id.slice(0, 8)}
+                          </td>
+                          <td className="px-4 py-3">
+                            <span
+                              className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                                tx.type === "INCOME"
+                                  ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300"
+                                  : "bg-rose-50 text-rose-700 dark:bg-rose-950 dark:text-rose-300"
+                              }`}
+                            >
+                              {tx.type}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 text-slate-700 dark:text-slate-300">{tx.category_name || "—"}</td>
+                          <td className="px-4 py-3 text-slate-600 dark:text-slate-400 max-w-xs truncate">
+                            {tx.description || "—"}
+                          </td>
+                          <td className="px-4 py-3 font-bold font-mono text-slate-900 dark:text-white">
+                            ₹{tx.amount.toFixed(2)}
+                          </td>
+                          <td className="px-4 py-3 text-right">
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteTransaction(tx.id)}
+                              className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ) : (
+              <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-card overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-100 dark:border-slate-800 text-slate-500 font-semibold">
+                      <tr>
+                        <th className="px-4 py-3">Period</th>
+                        <th className="px-4 py-3">User</th>
+                        <th className="px-4 py-3">Overall Limit</th>
+                        <th className="px-4 py-3">Created</th>
+                        <th className="px-4 py-3 text-right">Delete</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {adminBudgets.map((b) => (
+                        <tr key={b.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                          <td className="px-4 py-3 font-semibold text-slate-900 dark:text-white">
+                            {b.month} / {b.year}
+                          </td>
+                          <td className="px-4 py-3 text-slate-700 dark:text-slate-300">{b.user_name || b.user_id.slice(0, 8)}</td>
+                          <td className="px-4 py-3 font-mono font-bold text-slate-900 dark:text-white">
+                            {b.overall_limit ? `₹${b.overall_limit.toFixed(2)}` : "Category based"}
+                          </td>
+                          <td className="px-4 py-3 text-slate-400 font-mono text-[11px]">
+                            {new Date(b.created_at).toLocaleDateString()}
+                          </td>
+                          <td className="px-4 py-3 text-right">
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteBudget(b.id)}
+                              className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* 4. CATEGORIES TAB */}
+        {tab === "categories" && (
+          <div className="space-y-4">
+            <form
+              onSubmit={handleCreateSystemCategory}
+              className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-card flex flex-wrap gap-3 items-center"
+            >
+              <input
+                type="text"
+                required
+                value={newCatName}
+                onChange={(e) => setNewCatName(e.target.value)}
+                placeholder="New global category name"
+                className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs flex-1 min-w-[200px]"
+              />
+              <select
+                value={newCatType}
+                onChange={(e) => setNewCatType(e.target.value as TransactionType)}
+                className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold"
+              >
+                <option value="EXPENSE">Expense</option>
+                <option value="INCOME">Income</option>
+              </select>
+              <input
+                type="color"
+                value={newCatColor}
+                onChange={(e) => setNewCatColor(e.target.value)}
+                className="w-9 h-9 p-0.5 rounded-xl border border-slate-200 cursor-pointer"
+              />
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-semibold shadow-xs"
+              >
+                Create Category
+              </button>
+            </form>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              {categories.map((c) => (
+                <div
+                  key={c.id}
+                  className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 flex items-center justify-between"
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="w-3 h-3 rounded-full" style={{ backgroundColor: c.color }} />
+                    <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">{c.name}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteSystemCategory(c.id)}
+                    className="p-1 text-slate-400 hover:text-rose-600"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* 5. ANNOUNCEMENTS TAB */}
+        {tab === "announcements" && (
+          <div className="space-y-4">
+            <form
+              onSubmit={handleBroadcast}
+              className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-card space-y-3"
+            >
+              <h2 className="text-sm font-bold text-slate-900 dark:text-white">Broadcast System Announcement</h2>
+              <input
+                type="text"
+                required
+                value={annTitle}
+                onChange={(e) => setAnnTitle(e.target.value)}
+                placeholder="Announcement Title"
+                className="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"
+              />
+              <textarea
+                required
+                rows={3}
+                value={annMsg}
+                onChange={(e) => setAnnMsg(e.target.value)}
+                placeholder="Announcement Message content..."
+                className="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"
+              />
+              <div className="flex justify-between items-center">
+                <select
+                  value={annSeverity}
+                  onChange={(e) => setAnnSeverity(e.target.value)}
+                  className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"
+                >
+                  <option value="info">Info</option>
+                  <option value="warning">Warning</option>
+                  <option value="success">Success</option>
+                </select>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                >
+                  <Send className="w-3.5 h-3.5" /> Broadcast to All Users
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+
+        {/* 6. CONFIGS TAB */}
+        {tab === "configs" && (
+          <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-card space-y-3">
+            <h2 className="text-sm font-bold text-slate-900 dark:text-white">Global Feature Flags & Killswitches</h2>
+            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+              {configs.map((cfg) => (
+                <div key={cfg.key} className="py-3 flex items-center justify-between text-xs">
+                  <div>
+                    <p className="font-mono font-bold text-slate-800 dark:text-slate-200">{cfg.key}</p>
+                    <p className="text-slate-400 text-[11px] mt-0.5">Runtime feature toggle</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const next = cfg.value === "true" ? "false" : "true";
+                      await api.updateAdminConfig(cfg.key, next);
+                      loadAll();
+                    }}
+                    className={`px-3 py-1 rounded-lg font-bold text-xs ${
+                      cfg.value === "true"
+                        ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300"
+                        : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400"
+                    }`}
+                  >
+                    {cfg.value.toUpperCase()}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* 7. AUDIT LOGS TAB */}
+        {tab === "logs" && (
+          <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-card space-y-4">
+            <h2 className="text-sm font-bold text-slate-900 dark:text-white">Security & Administrative Audit Logs</h2>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-100 dark:border-slate-800 text-slate-500 font-semibold">
+                  <tr>
+                    <th className="px-4 py-2.5">Time</th>
+                    <th className="px-4 py-2.5">Admin ID</th>
+                    <th className="px-4 py-2.5">Action</th>
+                    <th className="px-4 py-2.5">Details</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono text-[11px]">
+                  {logs.admin_logs.map((al) => (
+                    <tr key={al.id}>
+                      <td className="px-4 py-2.5 text-slate-400">{new Date(al.created_at).toLocaleString()}</td>
+                      <td className="px-4 py-2.5 text-slate-700 dark:text-slate-300">{al.admin_user_id.slice(0, 8)}</td>
+                      <td className="px-4 py-2.5 font-bold text-indigo-600 dark:text-indigo-400">{al.action}</td>
+                      <td className="px-4 py-2.5 text-slate-600 dark:text-slate-400">{al.details || "—"}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -429,264 +840,57 @@ export default function AdminPanelPage() {
           </div>
         )}
 
-        {/* System Categories Tab */}
-        {tab === "categories" && (
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            <form
-              onSubmit={handleAddCategory}
-              className="bg-white rounded-2xl border border-slate-200/80 shadow-card p-5 space-y-4 h-fit"
-            >
-              <h3 className="text-base font-bold text-slate-900">Add Global Category</h3>
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Name</label>
+        {/* Temporary Password Modal */}
+        {tempPasswordModal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+            <div className="w-full max-w-sm bg-white dark:bg-slate-900 rounded-3xl p-6 shadow-2xl border border-slate-200 dark:border-slate-800 space-y-4 animate-in fade-in zoom-in-95">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2 text-indigo-600 dark:text-indigo-400">
+                  <KeyRound className="w-5 h-5" />
+                  <h3 className="font-bold text-slate-900 dark:text-white text-base">Temporary Password</h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setTempPasswordModal(null)}
+                  className="p-1 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <p className="text-xs text-slate-600 dark:text-slate-400">
+                A secure temporary password was created for <strong>{tempPasswordModal.userName}</strong>. Provide this code securely to the user:
+              </p>
+              <div className="flex items-center gap-2 p-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
                 <input
                   type="text"
-                  required
-                  value={newCatName}
-                  onChange={(e) => setNewCatName(e.target.value)}
-                  placeholder="Subscriptions, Fuel, Dividends..."
-                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+                  readOnly
+                  value={tempPasswordModal.tempPass}
+                  className="w-full bg-transparent font-mono font-bold text-sm text-indigo-600 dark:text-indigo-400 select-all outline-none"
                 />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">Type</label>
-                  <select
-                    value={newCatType}
-                    onChange={(e) => setNewCatType(e.target.value as TransactionType)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                  >
-                    <option value="EXPENSE">EXPENSE</option>
-                    <option value="INCOME">INCOME</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">Color</label>
-                  <input
-                    type="color"
-                    value={newCatColor}
-                    onChange={(e) => setNewCatColor(e.target.value)}
-                    className="w-full h-9 rounded-xl border border-slate-200 p-1"
-                  />
-                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard.writeText(tempPasswordModal.tempPass);
+                    setCopiedPass(true);
+                    setTimeout(() => setCopiedPass(false), 2000);
+                  }}
+                  className="p-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-300 hover:bg-indigo-100"
+                  title="Copy password"
+                >
+                  {copiedPass ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
+                </button>
               </div>
               <button
-                type="submit"
-                className="w-full inline-flex items-center justify-center gap-2 py-2.5 rounded-xl bg-brand-600 text-white text-xs font-semibold hover:bg-brand-700"
+                type="button"
+                onClick={() => setTempPasswordModal(null)}
+                className="w-full py-2.5 rounded-xl bg-slate-900 dark:bg-indigo-600 text-white text-xs font-semibold"
               >
-                <Plus className="w-4 h-4" />
-                Create Global Default
+                Done
               </button>
-            </form>
-
-            <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200/80 shadow-card p-5 space-y-3">
-              <h3 className="text-base font-bold text-slate-900">
-                Global System Categories ({categories.length})
-              </h3>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {categories.map((c) => (
-                  <div
-                    key={c.id}
-                    className="p-3.5 rounded-xl bg-ivory border border-slate-200/70 flex items-center justify-between gap-2"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span
-                        className="w-3.5 h-3.5 rounded-full shrink-0"
-                        style={{ backgroundColor: c.color }}
-                      />
-                      <div className="min-w-0">
-                        <p className="text-sm font-bold text-slate-900 truncate">{c.name}</p>
-                        <p className="text-[11px] text-slate-500">
-                          {c.type} · {c.is_active ? "Active" : "Hidden"}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        onClick={() => handleToggleSystemCategory(c)}
-                        className="px-2 py-1 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-slate-600"
-                      >
-                        {c.is_active ? "Disable" : "Enable"}
-                      </button>
-                      <button
-                        onClick={() => handleDeleteSystemCategory(c.id)}
-                        className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
             </div>
           </div>
-        )}
-
-        {/* Announcements Tab */}
-        {tab === "announcements" && (
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            <form
-              onSubmit={handleBroadcast}
-              className="bg-white rounded-2xl border border-slate-200/80 shadow-card p-5 space-y-4 h-fit"
-            >
-              <h3 className="text-base font-bold text-slate-900">Broadcast Announcement</h3>
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Title</label>
-                <input
-                  type="text"
-                  required
-                  value={annTitle}
-                  onChange={(e) => setAnnTitle(e.target.value)}
-                  placeholder="Scheduled maintenance or new release"
-                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Severity</label>
-                <select
-                  value={annSeverity}
-                  onChange={(e) => setAnnSeverity(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                >
-                  <option value="info">Info</option>
-                  <option value="success">Success</option>
-                  <option value="warning">Warning</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Message</label>
-                <textarea
-                  rows={4}
-                  required
-                  value={annMsg}
-                  onChange={(e) => setAnnMsg(e.target.value)}
-                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
-                />
-              </div>
-              <button
-                type="submit"
-                className="w-full inline-flex items-center justify-center gap-2 py-2.5 rounded-xl bg-brand-600 text-white text-xs font-semibold hover:bg-brand-700"
-              >
-                <Send className="w-4 h-4" />
-                Send to Active Users
-              </button>
-            </form>
-
-            <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200/80 shadow-card p-5 space-y-3">
-              <h3 className="text-base font-bold text-slate-900">Announcement History</h3>
-              {announcements.length === 0 ? (
-                <p className="text-xs text-slate-400">No broadcasts sent yet.</p>
-              ) : (
-                <div className="space-y-3">
-                  {announcements.map((a) => (
-                    <div
-                      key={a.id}
-                      className="p-4 rounded-xl bg-ivory border border-slate-200/70 space-y-1"
-                    >
-                      <div className="flex items-center justify-between">
-                        <p className="text-sm font-bold text-slate-900">{a.title}</p>
-                        <span className="text-[11px] font-semibold text-brand-700 bg-brand-50 px-2 py-0.5 rounded-full">
-                          {a.recipients_count} recipients
-                        </span>
-                      </div>
-                      <p className="text-xs text-slate-600">{a.message}</p>
-                      <p className="text-[11px] text-slate-400">
-                        {new Date(a.created_at).toLocaleString()}
-                      </p>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* Feature Flags Tab */}
-        {tab === "configs" && (
-          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-card p-6 space-y-3">
-            <h3 className="text-base font-bold text-slate-900">Platform Feature Controls</h3>
-            <div className="divide-y divide-slate-100">
-              {configs.map((cfg) => (
-                <div
-                  key={cfg.key}
-                  className="py-3.5 flex items-center justify-between gap-4"
-                >
-                  <div>
-                    <p className="text-sm font-bold text-slate-900 font-mono">{cfg.key}</p>
-                    <p className="text-xs text-slate-500">{cfg.description || "System config"}</p>
-                  </div>
-                  <button
-                    onClick={() => handleToggleConfig(cfg)}
-                    className={`px-3.5 py-1.5 rounded-xl text-xs font-bold ${
-                      cfg.value === "true"
-                        ? "bg-sage-50 text-sage-700 border border-sage-200"
-                        : "bg-slate-100 text-slate-700 border border-slate-200"
-                    }`}
-                  >
-                    {cfg.value === "true" ? "Enabled" : cfg.value === "false" ? "Disabled" : cfg.value}
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* Audit Logs Tab */}
-        {tab === "logs" && (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <div className="bg-white rounded-2xl border border-slate-200/80 shadow-card p-5 space-y-3">
-              <h3 className="text-base font-bold text-slate-900">Admin Activity Logs</h3>
-              <div className="space-y-2 max-h-96 overflow-y-auto">
-                {logs.admin_logs.map((l) => (
-                  <div key={l.id} className="p-3 rounded-xl bg-ivory text-xs">
-                    <p className="font-bold text-slate-900">{l.action}</p>
-                    <p className="text-slate-600">
-                      {l.admin_email} · {l.target_type} {l.details || ""}
-                    </p>
-                    <p className="text-[10px] text-slate-400">
-                      {new Date(l.created_at).toLocaleString()}
-                    </p>
-                  </div>
-                ))}
-                {logs.admin_logs.length === 0 && (
-                  <p className="text-xs text-slate-400">No admin logs recorded yet.</p>
-                )}
-              </div>
-            </div>
-
-            <div className="bg-white rounded-2xl border border-slate-200/80 shadow-card p-5 space-y-3">
-              <h3 className="text-base font-bold text-slate-900">System Events</h3>
-              <div className="space-y-2 max-h-96 overflow-y-auto">
-                {logs.system_logs.map((l) => (
-                  <div key={l.id} className="p-3 rounded-xl bg-ivory text-xs">
-                    <p className="font-bold text-slate-900">{l.event_type}</p>
-                    <p className="text-slate-600">{l.message}</p>
-                    <p className="text-[10px] text-slate-400">
-                      {new Date(l.created_at).toLocaleString()}
-                    </p>
-                  </div>
-                ))}
-                {logs.system_logs.length === 0 && (
-                  <p className="text-xs text-slate-400">No system logs recorded yet.</p>
-                )}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {loading && !stats && (
-          <div className="h-32 bg-white rounded-2xl border border-slate-200 animate-pulse" />
         )}
       </div>
     </AppShell>
-  );
-}
-
-function StatTile({ label, value }: { label: string; value: string | number }) {
-  return (
-    <div className="bg-white rounded-2xl border border-slate-200/80 shadow-card p-4">
-      <p className="text-xs font-semibold text-slate-500">{label}</p>
-      <p className="text-2xl font-bold text-slate-900 tabular-nums mt-1">{value}</p>
-    </div>
   );
 }

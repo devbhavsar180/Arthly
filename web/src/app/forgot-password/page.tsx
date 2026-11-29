@@ -9,8 +9,14 @@ import {
   ArrowLeft,
   CheckCircle2,
   Mail,
+  ShieldCheck,
 } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
+import { ThemedLogo } from "@/components/common/ThemedLogo";
+import {
+  PasswordInputWithRules,
+  evaluatePassword,
+} from "@/components/auth/PasswordStrengthChecklist";
 
 export default function ForgotPasswordPage() {
   const [method, setMethod] = useState<"mobile" | "email">("mobile");
@@ -85,8 +91,9 @@ export default function ForgotPasswordPage() {
   const handleResetMobilePassword = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
-    if (newPassword.length < 8) {
-      setError("New password must be at least 8 characters.");
+    const rules = evaluatePassword(newPassword);
+    if (!rules.isValid) {
+      setError("Password does not satisfy all security requirements.");
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -131,8 +138,9 @@ export default function ForgotPasswordPage() {
   const handleEmailReset = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
-    if (newPassword.length < 8) {
-      setError("New password must be at least 8 characters.");
+    const rules = evaluatePassword(newPassword);
+    if (!rules.isValid) {
+      setError("Password does not satisfy all security requirements.");
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -331,23 +339,14 @@ export default function ForgotPasswordPage() {
                 />
               </div>
             )}
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                New Password (min. 8 characters)
-              </label>
-              <div className="relative">
-                <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type="password"
-                  required
-                  minLength={8}
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="Create new password"
-                  className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/70 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 focus:bg-white"
-                />
-              </div>
-            </div>
+            <PasswordInputWithRules
+              id="reset-password"
+              label="New Password"
+              value={newPassword}
+              onChange={setNewPassword}
+              required
+              showChecklistAlways={newPassword.length > 0}
+            />
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                 Confirm New Password

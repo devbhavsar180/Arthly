@@ -1,3 +1,4 @@
+import secrets
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -6,6 +7,8 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.deps import require_admin
+from app.core.security import hash_password
+from app.models.category import Category
 from app.models.finance_plus import (
     AdminActivityLog,
     AppAnnouncement,
@@ -21,7 +24,10 @@ from app.models.transaction import Transaction
 from app.models.user import User
 from app.schemas.arthly_plus import (
     AdminActivityLogOut,
+    AdminBudgetRecordOut,
     AdminDashboardStats,
+    AdminResetPasswordResponse,
+    AdminTransactionRecordOut,
     AdminUserOut,
     AdminUserRoleUpdate,
     AdminUserStatusUpdate,
@@ -107,9 +113,16 @@ def get_admin_dashboard(
 
     trend = [{"date": k, "count": v} for k, v in reg_by_day.items()]
 
+    inactive_users = max(0, total_users - active_users)
+    user_cats_count = db.query(func.count(Category.id)).scalar() or 0
+    sys_cats_count = db.query(func.count(SystemCategory.id)).scalar() or 0
+    total_categories_count = user_cats_count + sys_cats_count
+    total_bank_accounts_count = recon_count
+
     return AdminDashboardStats(
         total_users=total_users,
         active_users=active_users,
+        inactive_users=inactive_users,
         active_last_30d=active_last_30d,
         new_registrations_today=new_today,
         new_registrations_7d=new_7d,
@@ -117,6 +130,8 @@ def get_admin_dashboard(
         verified_mobile_users=verified_mobile,
         verified_mobile_rate=verified_rate,
         total_transactions_count=tx_count,
+        total_categories_count=total_categories_count,
+        total_bank_accounts_count=total_bank_accounts_count,
         total_voice_entries_count=voice_count,
         total_screenshots_count=screenshot_count,
         total_reconciliations_count=recon_count,
@@ -455,3 +470,193 @@ def get_admin_and_system_logs(
         "admin_logs": [AdminActivityLogOut.model_validate(a) for a in admin_logs],
         "system_logs": [SystemActivityLogOut.model_validate(s) for s in sys_logs],
     }
+
+
+# ==============================================================================
+# Admin User Account Management
+# ==============================================================================
+
+@router.post("/users/{user_id}/reset-password", response_model=AdminResetPasswordResponse)
+def admin_reset_user_password(
+    user_id: str,
+    admin_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    target = db.query(User).filter(User.id == user_id).first()
+    if not target:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+
+    # Generates secure temporary password satisfying all 5 criteria
+    temp_pass = f"Arthly#{secrets.token_hex(4).capitalize()}!9"
+    target.password_hash = hash_password(temp_pass)
+    target.token_version += 1
+
+    _log_admin_action(
+        db,
+        admin_user.id,
+        action="USER_PASSWORD_RESET",
+        target_type="USER",
+        target_id=target.id,
+        details=f"Admin initiated temporary password reset for user {target.email or target.mobile_number}",
+    )
+    db.commit()
+
+    return AdminResetPasswordResponse(
+        message="Password reset successfully. Provide this temporary password securely to the user.",
+        user_id=target.id,
+        temporary_password=temp_pass,
+    )
+
+
+@router.delete("/users/{user_id}")
+def admin_delete_user(
+    user_id: str,
+    admin_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    if user_id == admin_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="You cannot delete your own admin account.",
+        )
+
+    target = db.query(User).filter(User.id == user_id).first()
+    if not target:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+
+    user_info = target.email or target.mobile_number or target.id
+    db.delete(target)
+    _log_admin_action(
+        db,
+        admin_user.id,
+        action="USER_DELETED",
+        target_type="USER",
+        target_id=user_id,
+        details=f"Admin deleted user {user_info}",
+    )
+    db.commit()
+    return {"message": f"User {user_info} and associated records deleted."}
+
+
+# ==============================================================================
+# Admin Database Record Management
+# ==============================================================================
+
+@router.get("/records/transactions", response_model=list[AdminTransactionRecordOut])
+def admin_list_transactions(
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=50, ge=1, le=200),
+    type: str | None = Query(default=None),
+    search: str | None = Query(default=None),
+    admin_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    q = db.query(Transaction).join(User, Transaction.user_id == User.id, isouter=True)
+    if type in ("INCOME", "EXPENSE"):
+        q = q.filter(Transaction.transaction_type == type)
+    if search and search.strip():
+        pat = f"%{search.strip()}%"
+        q = q.filter(
+            or_(
+                Transaction.title.ilike(pat),
+                Transaction.notes.ilike(pat),
+                Transaction.payment_mode.ilike(pat),
+                User.full_name.ilike(pat),
+            )
+        )
+
+    txs = q.order_by(Transaction.transaction_date.desc(), Transaction.created_at.desc()).offset(skip).limit(limit).all()
+    results = []
+    for tx in txs:
+        cat_name = tx.category.name if tx.category else None
+        user_name = tx.user.full_name if tx.user else None
+        results.append(
+            AdminTransactionRecordOut(
+                id=tx.id,
+                user_id=tx.user_id,
+                user_name=user_name,
+                amount=float(tx.amount),
+                type=tx.transaction_type,
+                category_name=cat_name,
+                date=tx.transaction_date,
+                description=tx.title or tx.notes,
+                payment_mode=tx.payment_mode,
+                created_at=tx.created_at,
+            )
+        )
+    return results
+
+
+@router.delete("/records/transactions/{tx_id}")
+def admin_delete_transaction(
+    tx_id: str,
+    admin_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    tx = db.query(Transaction).filter(Transaction.id == tx_id).first()
+    if not tx:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transaction not found.")
+
+    details = f"Deleted {tx.transaction_type} tx {tx.id} of amount {tx.amount}"
+    db.delete(tx)
+    _log_admin_action(
+        db,
+        admin_user.id,
+        action="TRANSACTION_DELETED",
+        target_type="TRANSACTION",
+        target_id=tx_id,
+        details=details,
+    )
+    db.commit()
+    return {"message": "Transaction record deleted successfully."}
+
+
+@router.get("/records/budgets", response_model=list[AdminBudgetRecordOut])
+def admin_list_budgets(
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=50, ge=1, le=200),
+    admin_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    q = db.query(Budget).join(User, Budget.user_id == User.id, isouter=True)
+    budgets = q.order_by(Budget.created_at.desc()).offset(skip).limit(limit).all()
+    results = []
+    for b in budgets:
+        user_name = b.user.full_name if b.user else None
+        results.append(
+            AdminBudgetRecordOut(
+                id=b.id,
+                user_id=b.user_id,
+                user_name=user_name,
+                month=b.month,
+                year=b.year,
+                overall_limit=float(b.overall_limit) if b.overall_limit else None,
+                created_at=b.created_at,
+            )
+        )
+    return results
+
+
+@router.delete("/records/budgets/{budget_id}")
+def admin_delete_budget(
+    budget_id: str,
+    admin_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    b = db.query(Budget).filter(Budget.id == budget_id).first()
+    if not b:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Budget not found.")
+
+    details = f"Deleted budget {b.id} for {b.month}/{b.year}"
+    db.delete(b)
+    _log_admin_action(
+        db,
+        admin_user.id,
+        action="BUDGET_DELETED",
+        target_type="BUDGET",
+        target_id=budget_id,
+        details=details,
+    )
+    db.commit()
+    return {"message": "Budget record deleted successfully."}
+

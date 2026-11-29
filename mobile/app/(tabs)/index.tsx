@@ -1,6 +1,7 @@
 import React, { useCallback, useState } from "react";
 import {
   ActivityIndicator,
+  Image,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -18,11 +19,13 @@ import {
 } from "@/components/Charts";
 import { mobileApi } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
+import { useTheme } from "@/lib/theme-context";
 import { COLORS, formatCurrency, formatDisplayDate, MONTH_NAMES } from "@/lib/format";
 import { BudgetPeriodSummary, DashboardResponse } from "@/types";
 
 export default function HomeDashboardScreen() {
   const { user, currencySymbol, currencyCode } = useAuth();
+  const { logoSource } = useTheme();
   const router = useRouter();
   const now = new Date();
   const [month, setMonth] = useState(now.getMonth() + 1);
@@ -103,9 +106,16 @@ export default function HomeDashboardScreen() {
       >
         {/* Top Bar */}
         <View style={styles.topRow}>
-          <View>
-            <Text style={styles.brandBadge}>ARTHLY</Text>
-            <Text style={styles.greeting}>Hi, {firstName}</Text>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+            <Image
+              source={logoSource}
+              style={{ width: 38, height: 38, borderRadius: 10 }}
+              resizeMode="contain"
+            />
+            <View>
+              <Text style={styles.brandBadge}>ARTHLY</Text>
+              <Text style={styles.greeting}>Hi, {firstName}</Text>
+            </View>
           </View>
           <View style={styles.headerActions}>
             <TouchableOpacity

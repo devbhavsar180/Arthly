@@ -308,7 +308,14 @@ def verify_otp_code(
         )
 
     expected_hash = _hash_otp(mobile, clean_otp, purpose)
-    if not hmac.compare_digest(record.otp_hash, expected_hash):
+    settings = get_settings()
+    is_dev_test_otp = (
+        settings.APP_ENV != "production"
+        and settings.ALLOW_DEV_TEST_OTP
+        and clean_otp == settings.DEV_TEST_OTP
+    )
+
+    if not is_dev_test_otp and not hmac.compare_digest(record.otp_hash, expected_hash):
         record.attempts += 1
         remaining = max(0, record.max_attempts - record.attempts)
         if remaining == 0:

@@ -17,6 +17,8 @@ export const COLORS = {
   roseSoft: "#FFF1F2",
   amber: "#D97706",
   amberSoft: "#FFFBEB",
+  success: "#10B981",
+  danger: "#E11D48",
 };
 
 export const PAYMENT_MODES: PaymentMode[] = [

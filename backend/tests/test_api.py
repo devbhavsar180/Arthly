@@ -9,7 +9,7 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-os.environ["APP_ENV"] = "development"
+os.environ["APP_ENV"] = "test"
 os.environ["DATABASE_URL"] = "sqlite:///:memory:"
 
 from app.core.database import Base, get_db  # noqa: E402
@@ -36,6 +36,13 @@ TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=TEST_
 def reset_db():
     Base.metadata.drop_all(bind=TEST_ENGINE)
     Base.metadata.create_all(bind=TEST_ENGINE)
+    db = TestingSessionLocal()
+    try:
+        from app.services.seed import seed_system_defaults
+        seed_system_defaults(db)
+        db.commit()
+    finally:
+        db.close()
     yield
 
 
@@ -49,12 +56,12 @@ def client():
             db.close()
 
     app.dependency_overrides[get_db] = _override_db
-    with TestClient(app) as c:
-        yield c
+    c = TestClient(app)
+    yield c
     app.dependency_overrides.clear()
 
 
-def _register_user(client: TestClient, email="dev@example.com", password="StrongPassword123", name="Dev User"):
+def _register_user(client: TestClient, email="dev@example.com", password="StrongPassword123!", name="Dev User"):
     res = client.post(
         "/api/v1/auth/register",
         json={"full_name": name, "email": email, "password": password},
@@ -100,14 +107,14 @@ def test_auth_lifecycle_and_password_reset(client: TestClient):
 
     rp = client.post(
         "/api/v1/auth/reset-password",
-        json={"token": token, "new_password": "NewSecurePassword456"},
+        json={"token": token, "new_password": "NewSecurePassword456!"},
     )
     assert rp.status_code == 200
 
     # Login with new password succeeds; old fails
     bad = client.post("/api/v1/auth/login", json={"email": "dev@example.com", "password": "StrongPassword123"})
     assert bad.status_code == 401
-    good = client.post("/api/v1/auth/login", json={"email": "dev@example.com", "password": "NewSecurePassword456"})
+    good = client.post("/api/v1/auth/login", json={"email": "dev@example.com", "password": "NewSecurePassword456!"})
     assert good.status_code == 200
 
 
@@ -343,7 +350,7 @@ def test_settings_backup_restore_and_delete_account(client: TestClient):
         "DELETE",
         "/api/v1/settings/account",
         headers=headers,
-        json={"password": "StrongPassword123", "confirmation": "DELETE"},
+        json={"password": "StrongPassword123!", "confirmation": "DELETE"},
     )
     assert del_res.status_code == 200
     assert client.get("/api/v1/auth/me", headers=headers).status_code == 401
@@ -899,3 +906,55 @@ def test_admin_panel_rbac_and_financial_privacy(client: TestClient):
     assert ann_res.status_code == 201
     user_notifs = client.get("/api/v1/notifications", headers=user_headers).json()
     assert any(n["title"] == "System Update" for n in user_notifs["items"])
+
+
+def test_strong_password_validation_rejections(client: TestClient):
+    # Too short (< 8)
+    r1 = client.post("/api/v1/auth/register", json={"full_name": "Test", "email": "p1@ex.com", "password": "Short1!"})
+    assert r1.status_code == 422
+
+    # Missing uppercase
+    r2 = client.post("/api/v1/auth/register", json={"full_name": "Test", "email": "p2@ex.com", "password": "lowercase123!"})
+    assert r2.status_code == 422
+
+    # Missing lowercase
+    r3 = client.post("/api/v1/auth/register", json={"full_name": "Test", "email": "p3@ex.com", "password": "UPPERCASE123!"})
+    assert r3.status_code == 422
+
+    # Missing digit
+    r4 = client.post("/api/v1/auth/register", json={"full_name": "Test", "email": "p4@ex.com", "password": "NoDigitsPassword!"})
+    assert r4.status_code == 422
+
+    # Missing special char
+    r5 = client.post("/api/v1/auth/register", json={"full_name": "Test", "email": "p5@ex.com", "password": "NoSpecialChar123"})
+    assert r5.status_code == 422
+
+    # Valid strong password succeeds
+    r6 = client.post("/api/v1/auth/register", json={"full_name": "Test", "email": "p6@ex.com", "password": "Valid@StrongPass1"})
+    assert r6.status_code == 201
+
+
+def test_dev_test_otp_verification(client: TestClient):
+    mobile = "+919876543299"
+    send_res = client.post("/api/v1/auth/otp/send", json={"mobile_number": mobile, "purpose": "REGISTER"})
+    assert send_res.status_code == 200
+
+    # Test OTP "123456" in dev mode succeeds
+    verify_res = client.post(
+        "/api/v1/auth/otp/verify",
+        json={"mobile_number": mobile, "otp": "123456", "purpose": "REGISTER"},
+    )
+    assert verify_res.status_code == 200
+    assert verify_res.json()["verified"] is True
+    assert verify_res.json()["verification_token"] is not None
+
+
+def test_theme_update_endpoint(client: TestClient):
+    _, headers = _register_user(client, email="theme@example.com", name="Theme User")
+    res = client.put("/api/v1/settings/theme", headers=headers, json={"theme": "dark"})
+    assert res.status_code == 200
+    assert res.json()["theme"] == "dark"
+
+    res_light = client.put("/api/v1/settings/theme", headers=headers, json={"theme": "light"})
+    assert res_light.status_code == 200
+    assert res_light.json()["theme"] == "light"

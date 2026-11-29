@@ -14,6 +14,10 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { ApiError, mobileApi } from "@/lib/api";
 import { COLORS } from "@/lib/format";
+import {
+  PasswordInputWithRules,
+  evaluatePassword,
+} from "@/components/PasswordStrengthChecklist";
 
 export default function ForgotPasswordScreen() {
   const router = useRouter();
@@ -66,8 +70,9 @@ export default function ForgotPasswordScreen() {
       setError("Enter the 6-digit OTP.");
       return;
     }
-    if (newPassword.length < 6) {
-      setError("Password must be at least 6 characters.");
+    const rules = evaluatePassword(newPassword);
+    if (!rules.isValid) {
+      setError("Password does not meet all 5 security requirements.");
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -146,13 +151,11 @@ export default function ForgotPasswordScreen() {
                 />
                 {devOtp ? <Text style={styles.devOtpText}>Dev OTP: {devOtp}</Text> : null}
 
-                <Text style={styles.label}>New Password</Text>
-                <TextInput
-                  style={styles.input}
+                <PasswordInputWithRules
+                  label="New Password *"
                   value={newPassword}
                   onChangeText={setNewPassword}
-                  secureTextEntry
-                  placeholder="••••••••"
+                  placeholder="Create new password"
                 />
 
                 <Text style={styles.label}>Confirm New Password</Text>

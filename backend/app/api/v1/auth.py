@@ -19,7 +19,7 @@ from app.core.security import (
     hash_reset_token,
     verify_password,
 )
-from app.models.finance_plus import SystemActivityLog
+from app.models.finance_plus import AdminActivityLog, SystemActivityLog
 from app.models.user import PasswordResetToken, User
 from app.schemas.auth import (
     ForgotPasswordRequest,
@@ -370,6 +370,59 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Account is disabled.",
         )
+
+    return _build_token_response(db, user.id)
+
+
+@router.post("/admin-login", response_model=TokenResponse)
+def admin_login(payload: LoginRequest, db: Session = Depends(get_db)):
+    raw_ident = (payload.identifier or payload.email or payload.mobile_number or "").strip()
+    user = None
+
+    if "@" in raw_ident:
+        user = (
+            db.query(User)
+            .options(joinedload(User.settings))
+            .filter(User.email == raw_ident.lower())
+            .first()
+        )
+    else:
+        try:
+            norm_mobile = normalize_mobile_number(raw_ident)
+            user = (
+                db.query(User)
+                .options(joinedload(User.settings))
+                .filter(User.mobile_number == norm_mobile)
+                .first()
+            )
+        except ValueError:
+            user = None
+
+    if not user or not verify_password(payload.password, user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid administrative credentials.",
+        )
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Administrator account is disabled.",
+        )
+    if user.role != "ADMIN":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied. Administrator privileges required.",
+        )
+
+    db.add(
+        AdminActivityLog(
+            admin_user_id=user.id,
+            action="ADMIN_LOGIN",
+            target_type="SYSTEM",
+            details="Admin authenticated via dedicated portal",
+        )
+    )
+    db.commit()
 
     return _build_token_response(db, user.id)
 

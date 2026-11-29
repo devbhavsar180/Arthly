@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import {
   ActivityIndicator,
+  Image,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -23,6 +24,7 @@ export default function LoginScreen() {
 
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [mobileNumber, setMobileNumber] = useState("");
   const [otp, setOtp] = useState("");
   const [otpSent, setOtpSent] = useState(false);
@@ -118,9 +120,11 @@ export default function LoginScreen() {
       >
         <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
           <View style={styles.brandHeader}>
-            <View style={styles.logoBox}>
-              <Ionicons name="wallet" size={26} color="#fff" />
-            </View>
+            <Image
+              source={require("../../assets/icon.png")}
+              style={styles.brandLogo}
+              resizeMode="contain"
+            />
             <Text style={styles.brandName}>Arthly</Text>
             <Text style={styles.brandSub}>Personal Finance & Smart Wealth Tracker</Text>
           </View>
@@ -179,14 +183,26 @@ export default function LoginScreen() {
                 />
 
                 <Text style={styles.label}>Password</Text>
-                <TextInput
-                  style={styles.input}
-                  value={password}
-                  onChangeText={setPassword}
-                  secureTextEntry
-                  placeholder="••••••••"
-                  placeholderTextColor={COLORS.textLight}
-                />
+                <View style={{ position: "relative" }}>
+                  <TextInput
+                    style={[styles.input, { paddingRight: 44 }]}
+                    value={password}
+                    onChangeText={setPassword}
+                    secureTextEntry={!showPassword}
+                    placeholder="••••••••"
+                    placeholderTextColor={COLORS.textLight}
+                  />
+                  <TouchableOpacity
+                    onPress={() => setShowPassword((p) => !p)}
+                    style={{ position: "absolute", right: 12, top: 12, padding: 2 }}
+                  >
+                    <Ionicons
+                      name={showPassword ? "eye-off-outline" : "eye-outline"}
+                      size={20}
+                      color={COLORS.textMuted}
+                    />
+                  </TouchableOpacity>
+                </View>
 
                 <Link href="/(auth)/forgot-password" style={styles.forgotLink}>
                   Forgot Password? Reset via Mobile OTP
@@ -313,6 +329,12 @@ const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: COLORS.ivory },
   scroll: { flexGrow: 1, padding: 20, justifyContent: "center" },
   brandHeader: { alignItems: "center", marginBottom: 24 },
+  brandLogo: {
+    width: 68,
+    height: 68,
+    borderRadius: 18,
+    marginBottom: 10,
+  },
   logoBox: {
     width: 56,
     height: 56,

@@ -14,15 +14,25 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { ApiError, mobileApi } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
+import { useTheme } from "@/lib/theme-context";
 import { COLORS } from "@/lib/format";
-import { AdminDashboardStats, AdminUserItem, AppConfigItem, SystemCategoryItem } from "@/types";
+import {
+  AdminBudgetRecordOut,
+  AdminDashboardStats,
+  AdminTransactionRecordOut,
+  AdminUserItem,
+  AppConfigItem,
+  SystemCategoryItem,
+} from "@/types";
 
 export default function MobileAdminScreen() {
   const { user } = useAuth();
+  const { colors } = useTheme();
   const router = useRouter();
-  const [tab, setTab] = useState<"overview" | "users" | "categories" | "broadcast">("overview");
+  const [tab, setTab] = useState<"overview" | "users" | "records" | "categories" | "broadcast">("overview");
   const [stats, setStats] = useState<AdminDashboardStats | null>(null);
   const [users, setUsers] = useState<AdminUserItem[]>([]);
+  const [records, setRecords] = useState<AdminTransactionRecordOut[]>([]);
   const [categories, setCategories] = useState<SystemCategoryItem[]>([]);
   const [configs, setConfigs] = useState<AppConfigItem[]>([]);
   const [search, setSearch] = useState("");
@@ -34,16 +44,18 @@ export default function MobileAdminScreen() {
   const loadAll = useCallback(async () => {
     if (user?.role !== "ADMIN") return;
     try {
-      const [sRes, uRes, cRes, cfgRes] = await Promise.all([
+      const [sRes, uRes, cRes, cfgRes, rRes] = await Promise.all([
         mobileApi.getAdminDashboard(),
         mobileApi.getAdminUsers({ search: search || undefined }),
         mobileApi.listSystemCategories(),
         mobileApi.listAdminConfigs(),
+        mobileApi.adminListTransactions({ limit: 50 }),
       ]);
       setStats(sRes);
       setUsers(uRes);
       setCategories(cRes);
       setConfigs(cfgRes);
+      setRecords(rRes);
     } catch {
       // ignore
     } finally {
@@ -59,10 +71,10 @@ export default function MobileAdminScreen() {
 
   if (user?.role !== "ADMIN") {
     return (
-      <SafeAreaView style={styles.safe}>
+      <SafeAreaView style={[styles.safe, { backgroundColor: colors.ivory }]}>
         <View style={styles.deniedBox}>
-          <Ionicons name="lock-closed" size={36} color={COLORS.rose} />
-          <Text style={styles.deniedTitle}>Admin Access Required</Text>
+          <Ionicons name="lock-closed" size={36} color={colors.rose} />
+          <Text style={[styles.deniedTitle, { color: colors.text }]}>Admin Access Required</Text>
           <TouchableOpacity style={styles.backHomeBtn} onPress={() => router.back()}>
             <Text style={styles.backHomeText}>Go Back</Text>
           </TouchableOpacity>
@@ -72,20 +84,20 @@ export default function MobileAdminScreen() {
   }
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <SafeAreaView style={[styles.safe, { backgroundColor: colors.ivory }]}>
       <ScrollView contentContainerStyle={styles.scroll}>
         <View style={styles.headerRow}>
           <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-            <Ionicons name="arrow-back" size={20} color={COLORS.text} />
+            <Ionicons name="arrow-back" size={20} color={colors.text} />
           </TouchableOpacity>
           <View style={{ flex: 1 }}>
-            <Text style={styles.title}>Arthly Admin Panel</Text>
-            <Text style={styles.sub}>Zero raw financial exposure · Aggregate metrics only</Text>
+            <Text style={[styles.title, { color: colors.text }]}>Arthly Admin Panel</Text>
+            <Text style={[styles.sub, { color: colors.textMuted }]}>Governance, security & database management</Text>
           </View>
         </View>
 
         <View style={styles.tabRow}>
-          {(["overview", "users", "categories", "broadcast"] as const).map((t) => (
+          {(["overview", "users", "records", "categories", "broadcast"] as const).map((t) => (
             <TouchableOpacity
               key={t}
               style={[styles.tabPill, tab === t && styles.tabPillActive]}
@@ -99,22 +111,23 @@ export default function MobileAdminScreen() {
         </View>
 
         {loading && !stats ? (
-          <ActivityIndicator style={{ marginTop: 24 }} color={COLORS.brand} />
+          <ActivityIndicator style={{ marginTop: 24 }} color={colors.brand} />
         ) : (
           <>
             {tab === "overview" && stats && (
               <View style={styles.grid}>
-                <Tile label="Total Users" value={stats.total_users} />
-                <Tile label="Active Users" value={stats.active_users} />
-                <Tile label="Verified Mobile" value={`${stats.verified_mobile_rate}%`} />
-                <Tile label="7d Signups" value={stats.new_registrations_7d} />
-                <Tile label="Transactions" value={stats.total_transactions_count} />
-                <Tile label="Screenshot Scans" value={stats.total_screenshots_count} />
-                <View style={styles.card}>
-                  <Text style={styles.cardTitle}>Feature Flags</Text>
+                <Tile label="Total Users" value={stats.total_users} colors={colors} />
+                <Tile label="Active Users" value={stats.active_users} colors={colors} />
+                <Tile label="Inactive Users" value={stats.inactive_users ?? 0} colors={colors} />
+                <Tile label="Transactions" value={stats.total_transactions_count} colors={colors} />
+                <Tile label="Categories" value={stats.total_categories_count ?? 0} colors={colors} />
+                <Tile label="Bank Accounts" value={stats.total_bank_accounts_count ?? 0} colors={colors} />
+
+                <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                  <Text style={[styles.cardTitle, { color: colors.text }]}>Feature Flags</Text>
                   {configs.map((cfg) => (
                     <View key={cfg.key} style={styles.rowBetween}>
-                      <Text style={styles.cfgKey}>{cfg.key}</Text>
+                      <Text style={[styles.cfgKey, { color: colors.text }]}>{cfg.key}</Text>
                       <TouchableOpacity
                         style={styles.toggleBtn}
                         onPress={async () => {
@@ -132,46 +145,135 @@ export default function MobileAdminScreen() {
             )}
 
             {tab === "users" && (
-              <View style={styles.card}>
+              <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
                 <TextInput
-                  style={styles.input}
+                  style={[styles.input, { backgroundColor: colors.ivory, color: colors.text, borderColor: colors.border }]}
                   placeholder="Search name, email or mobile..."
+                  placeholderTextColor={colors.textLight}
                   value={search}
                   onChangeText={setSearch}
                 />
                 {users.map((u) => (
                   <View key={u.id} style={styles.userRow}>
                     <View style={{ flex: 1 }}>
-                      <Text style={styles.uName}>
+                      <Text style={[styles.uName, { color: colors.text }]}>
                         {u.full_name} ({u.role})
                       </Text>
-                      <Text style={styles.uSub}>
+                      <Text style={[styles.uSub, { color: colors.textMuted }]}>
                         {u.email} · {u.mobile_number || "No mobile"}
                       </Text>
                     </View>
-                    <TouchableOpacity
-                      style={[
-                        styles.statusBtn,
-                        { backgroundColor: u.is_active ? COLORS.roseSoft : COLORS.sageSoft },
-                      ]}
-                      onPress={async () => {
-                        try {
-                          await mobileApi.updateAdminUserStatus(u.id, !u.is_active);
-                          loadAll();
-                        } catch (err) {
-                          Alert.alert("Error", err instanceof ApiError ? err.message : "Failed");
-                        }
-                      }}
-                    >
-                      <Text
-                        style={{
-                          fontSize: 11,
-                          fontWeight: "700",
-                          color: u.is_active ? COLORS.rose : COLORS.sage,
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                      {/* Active/Inactive Toggle */}
+                      <TouchableOpacity
+                        style={[
+                          styles.statusBtn,
+                          { backgroundColor: u.is_active ? colors.roseSoft : colors.sageSoft },
+                        ]}
+                        onPress={async () => {
+                          try {
+                            await mobileApi.updateAdminUserStatus(u.id, !u.is_active);
+                            loadAll();
+                          } catch (err) {
+                            Alert.alert("Error", err instanceof ApiError ? err.message : "Failed");
+                          }
                         }}
                       >
-                        {u.is_active ? "Disable" : "Activate"}
+                        <Text
+                          style={{
+                            fontSize: 10,
+                            fontWeight: "700",
+                            color: u.is_active ? colors.rose : colors.sage,
+                          }}
+                        >
+                          {u.is_active ? "Disable" : "Activate"}
+                        </Text>
+                      </TouchableOpacity>
+
+                      {/* Password Reset */}
+                      <TouchableOpacity
+                        style={[styles.actionIconBtn, { backgroundColor: colors.brandSoft }]}
+                        onPress={async () => {
+                          try {
+                            const res = await mobileApi.adminResetUserPassword(u.id);
+                            Alert.alert(
+                              "Temporary Password Generated",
+                              `User: ${u.full_name}\n\nTemp Password: ${res.temporary_password}\n\nProvide this securely to the user.`
+                            );
+                          } catch (err) {
+                            Alert.alert("Error", err instanceof ApiError ? err.message : "Reset failed");
+                          }
+                        }}
+                      >
+                        <Ionicons name="key-outline" size={15} color={colors.brand} />
+                      </TouchableOpacity>
+
+                      {/* Delete User */}
+                      <TouchableOpacity
+                        style={[styles.actionIconBtn, { backgroundColor: colors.roseSoft }]}
+                        onPress={() => {
+                          Alert.alert(
+                            "Delete User",
+                            `Permanently delete ${u.full_name}? All associated financial records will be deleted.`,
+                            [
+                              { text: "Cancel", style: "cancel" },
+                              {
+                                text: "Delete",
+                                style: "destructive",
+                                onPress: async () => {
+                                  try {
+                                    await mobileApi.adminDeleteUser(u.id);
+                                    loadAll();
+                                  } catch (err) {
+                                    Alert.alert("Error", err instanceof ApiError ? err.message : "Delete failed");
+                                  }
+                                },
+                              },
+                            ]
+                          );
+                        }}
+                      >
+                        <Ionicons name="trash-outline" size={15} color={colors.rose} />
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                ))}
+              </View>
+            )}
+
+            {tab === "records" && (
+              <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                <Text style={[styles.cardTitle, { color: colors.text }]}>Database Transactions ({records.length})</Text>
+                {records.map((r) => (
+                  <View key={r.id} style={styles.recordRow}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.uName, { color: colors.text }]}>
+                        {r.description || "Transaction"} (₹{r.amount.toFixed(2)})
                       </Text>
+                      <Text style={[styles.uSub, { color: colors.textMuted }]}>
+                        {r.date} · {r.type} · {r.category_name || "—"} · User: {r.user_name || r.user_id.slice(0, 6)}
+                      </Text>
+                    </View>
+                    <TouchableOpacity
+                      onPress={() => {
+                        Alert.alert("Delete Record", "Delete this transaction record?", [
+                          { text: "Cancel", style: "cancel" },
+                          {
+                            text: "Delete",
+                            style: "destructive",
+                            onPress: async () => {
+                              try {
+                                await mobileApi.adminDeleteTransaction(r.id);
+                                loadAll();
+                              } catch (err) {
+                                Alert.alert("Error", "Could not delete record");
+                              }
+                            },
+                          },
+                        ]);
+                      }}
+                    >
+                      <Ionicons name="trash-outline" size={16} color={colors.rose} />
                     </TouchableOpacity>
                   </View>
                 ))}
@@ -179,12 +281,13 @@ export default function MobileAdminScreen() {
             )}
 
             {tab === "categories" && (
-              <View style={styles.card}>
-                <Text style={styles.cardTitle}>Global Categories</Text>
+              <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                <Text style={[styles.cardTitle, { color: colors.text }]}>Global Categories</Text>
                 <View style={{ flexDirection: "row", gap: 8 }}>
                   <TextInput
-                    style={[styles.input, { flex: 1 }]}
+                    style={[styles.input, { flex: 1, backgroundColor: colors.ivory, color: colors.text, borderColor: colors.border }]}
                     placeholder="New expense category"
+                    placeholderTextColor={colors.textLight}
                     value={newCatName}
                     onChangeText={setNewCatName}
                   />
@@ -206,7 +309,7 @@ export default function MobileAdminScreen() {
                 </View>
                 {categories.map((c) => (
                   <View key={c.id} style={styles.userRow}>
-                    <Text style={styles.uName}>
+                    <Text style={[styles.uName, { color: colors.text }]}>
                       {c.name} ({c.type})
                     </Text>
                     <TouchableOpacity
@@ -215,7 +318,7 @@ export default function MobileAdminScreen() {
                         loadAll();
                       }}
                     >
-                      <Ionicons name="trash-outline" size={16} color={COLORS.rose} />
+                      <Ionicons name="trash-outline" size={16} color={colors.rose} />
                     </TouchableOpacity>
                   </View>
                 ))}
@@ -223,36 +326,45 @@ export default function MobileAdminScreen() {
             )}
 
             {tab === "broadcast" && (
-              <View style={styles.card}>
-                <Text style={styles.cardTitle}>Send Announcement</Text>
+              <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                <Text style={[styles.cardTitle, { color: colors.text }]}>Broadcast Announcement</Text>
                 <TextInput
-                  style={styles.input}
-                  placeholder="Title"
+                  style={[styles.input, { backgroundColor: colors.ivory, color: colors.text, borderColor: colors.border }]}
+                  placeholder="Title (e.g. Scheduled Maintenance)"
+                  placeholderTextColor={colors.textLight}
                   value={annTitle}
                   onChangeText={setAnnTitle}
                 />
                 <TextInput
-                  style={[styles.input, { height: 90, textAlignVertical: "top" }]}
-                  placeholder="Announcement message to all active users..."
-                  multiline
+                  style={[styles.input, { height: 80, backgroundColor: colors.ivory, color: colors.text, borderColor: colors.border }]}
+                  placeholder="Message content..."
+                  placeholderTextColor={colors.textLight}
                   value={annMsg}
                   onChangeText={setAnnMsg}
+                  multiline
                 />
                 <TouchableOpacity
-                  style={styles.sendBtn}
+                  style={styles.primaryBtn}
                   onPress={async () => {
-                    if (!annTitle.trim() || !annMsg.trim()) return;
-                    const res = await mobileApi.createAdminAnnouncement({
-                      title: annTitle.trim(),
-                      message: annMsg.trim(),
-                      severity: "info",
-                    });
-                    setAnnTitle("");
-                    setAnnMsg("");
-                    Alert.alert("Broadcast Sent", `Delivered to ${res.recipients_count} user(s).`);
+                    if (!annTitle.trim() || !annMsg.trim()) {
+                      Alert.alert("Required", "Title and message are required.");
+                      return;
+                    }
+                    try {
+                      const res = await mobileApi.createAdminAnnouncement({
+                        title: annTitle.trim(),
+                        message: annMsg.trim(),
+                        severity: "info",
+                      });
+                      Alert.alert("Success", `Broadcast sent to ${res.recipients_count} users.`);
+                      setAnnTitle("");
+                      setAnnMsg("");
+                    } catch (err) {
+                      Alert.alert("Error", err instanceof ApiError ? err.message : "Failed");
+                    }
                   }}
                 >
-                  <Text style={styles.sendBtnText}>Broadcast Announcement</Text>
+                  <Text style={styles.primaryBtnText}>Send Announcement</Text>
                 </TouchableOpacity>
               </View>
             )}
@@ -263,40 +375,30 @@ export default function MobileAdminScreen() {
   );
 }
 
-function Tile({ label, value }: { label: string; value: string | number }) {
+function Tile({ label, value, colors }: { label: string; value: any; colors: any }) {
   return (
-    <View style={styles.tile}>
-      <Text style={styles.tileLabel}>{label}</Text>
-      <Text style={styles.tileValue}>{value}</Text>
+    <View style={[styles.tile, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+      <Text style={[styles.tileLabel, { color: colors.textMuted }]}>{label}</Text>
+      <Text style={[styles.tileValue, { color: colors.text }]}>{value}</Text>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: COLORS.ivory },
-  scroll: { padding: 16, paddingBottom: 32, gap: 12 },
-  headerRow: { flexDirection: "row", alignItems: "center", gap: 10 },
-  backBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  title: { fontSize: 20, fontWeight: "800", color: COLORS.text },
-  sub: { fontSize: 11, color: COLORS.textMuted },
-  tabRow: { flexDirection: "row", gap: 6 },
+  scroll: { padding: 16, paddingBottom: 36, gap: 14 },
+  headerRow: { flexDirection: "row", alignItems: "center", gap: 12 },
+  backBtn: { padding: 6 },
+  title: { fontSize: 18, fontWeight: "800", color: COLORS.text },
+  sub: { fontSize: 11, color: COLORS.textMuted, marginTop: 2 },
+  tabRow: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
   tabPill: {
-    flex: 1,
-    paddingVertical: 8,
-    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 99,
     backgroundColor: COLORS.surface,
     borderWidth: 1,
     borderColor: COLORS.border,
-    alignItems: "center",
   },
   tabPillActive: { backgroundColor: COLORS.brand, borderColor: COLORS.brand },
   tabText: { fontSize: 10, fontWeight: "700", color: COLORS.textMuted },
@@ -305,32 +407,23 @@ const styles = StyleSheet.create({
   tile: {
     width: "48%",
     backgroundColor: COLORS.surface,
-    borderRadius: 14,
     padding: 14,
+    borderRadius: 16,
     borderWidth: 1,
     borderColor: COLORS.border,
   },
-  tileLabel: { fontSize: 11, color: COLORS.textMuted, fontWeight: "600" },
+  tileLabel: { fontSize: 11, fontWeight: "700", color: COLORS.textMuted, textTransform: "uppercase" },
   tileValue: { fontSize: 20, fontWeight: "800", color: COLORS.text, marginTop: 4 },
   card: {
     width: "100%",
     backgroundColor: COLORS.surface,
-    borderRadius: 16,
-    padding: 14,
+    borderRadius: 18,
+    padding: 16,
     borderWidth: 1,
     borderColor: COLORS.border,
-    gap: 10,
+    gap: 12,
   },
   cardTitle: { fontSize: 14, fontWeight: "800", color: COLORS.text },
-  rowBetween: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  cfgKey: { fontSize: 12, fontWeight: "600", color: COLORS.text },
-  toggleBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 8,
-    backgroundColor: COLORS.brandSoft,
-  },
-  toggleText: { fontSize: 11, fontWeight: "700", color: COLORS.brand },
   input: {
     backgroundColor: COLORS.ivory,
     borderWidth: 1,
@@ -342,36 +435,34 @@ const styles = StyleSheet.create({
   },
   userRow: {
     flexDirection: "row",
-    justifyContent: "space-between",
     alignItems: "center",
+    justifyContent: "space-between",
+    paddingVertical: 8,
+    borderTopWidth: 1,
+    borderTopColor: "#F1F5F9",
+  },
+  recordRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     paddingVertical: 8,
     borderTopWidth: 1,
     borderTopColor: "#F1F5F9",
   },
   uName: { fontSize: 13, fontWeight: "700", color: COLORS.text },
-  uSub: { fontSize: 11, color: COLORS.textMuted },
-  statusBtn: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 },
-  primarySmall: {
-    backgroundColor: COLORS.brand,
-    paddingHorizontal: 14,
-    borderRadius: 12,
-    justifyContent: "center",
-  },
-  primarySmallText: { color: "#fff", fontSize: 12, fontWeight: "700" },
-  sendBtn: {
-    backgroundColor: COLORS.brand,
-    paddingVertical: 13,
-    borderRadius: 12,
-    alignItems: "center",
-  },
-  sendBtnText: { color: "#fff", fontSize: 14, fontWeight: "700" },
-  deniedBox: { flex: 1, justifyContent: "center", alignItems: "center", gap: 12, padding: 24 },
-  deniedTitle: { fontSize: 18, fontWeight: "800", color: COLORS.text },
-  backHomeBtn: {
-    backgroundColor: COLORS.brand,
-    paddingHorizontal: 20,
-    paddingVertical: 10,
-    borderRadius: 12,
-  },
-  backHomeText: { color: "#fff", fontWeight: "700" },
+  uSub: { fontSize: 11, color: COLORS.textMuted, marginTop: 2 },
+  statusBtn: { paddingHorizontal: 8, paddingVertical: 5, borderRadius: 8 },
+  actionIconBtn: { padding: 6, borderRadius: 8 },
+  rowBetween: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  cfgKey: { fontSize: 12, fontWeight: "600", color: COLORS.text },
+  toggleBtn: { backgroundColor: COLORS.ivory, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 6 },
+  toggleText: { fontSize: 11, fontWeight: "700", color: COLORS.brand },
+  primaryBtn: { backgroundColor: COLORS.brand, borderRadius: 12, paddingVertical: 12, alignItems: "center" },
+  primaryBtnText: { color: "#fff", fontWeight: "700", fontSize: 13 },
+  primarySmall: { backgroundColor: COLORS.brand, borderRadius: 12, paddingHorizontal: 14, justifyContent: "center" },
+  primarySmallText: { color: "#fff", fontWeight: "700", fontSize: 12 },
+  deniedBox: { flex: 1, alignItems: "center", justifyContent: "center", gap: 10, padding: 24 },
+  deniedTitle: { fontSize: 16, fontWeight: "800", color: COLORS.text },
+  backHomeBtn: { backgroundColor: COLORS.brand, paddingHorizontal: 16, paddingVertical: 8, borderRadius: 10 },
+  backHomeText: { color: "#fff", fontWeight: "700", fontSize: 12 },
 });

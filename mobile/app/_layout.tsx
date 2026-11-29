@@ -9,12 +9,14 @@ import {
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
 import { AuthProvider, useAuth } from "@/lib/auth-context";
+import { ThemeProvider, useTheme } from "@/lib/theme-context";
 import { COLORS } from "@/lib/format";
 
 const { ShareIntentModule } = NativeModules;
 
 function RootNavigator() {
   const { user, loading } = useAuth();
+  const { theme, colors } = useTheme();
   const segments = useSegments();
   const router = useRouter();
   const pendingShareUri = useRef<string | null>(null);
@@ -35,7 +37,7 @@ function RootNavigator() {
           }
         }
       })
-      .catch(() => {});
+      .catch(() => { });
 
     const sub = DeviceEventEmitter.addListener("ArthlySharedImage", (uri: string) => {
       if (!uri) return;
@@ -74,23 +76,26 @@ function RootNavigator() {
       <View
         style={{
           flex: 1,
-          backgroundColor: COLORS.ivory,
+          backgroundColor: colors.ivory,
           alignItems: "center",
           justifyContent: "center",
         }}
       >
-        <ActivityIndicator size="large" color={COLORS.brand} />
+        <ActivityIndicator size="large" color={colors.brand} />
       </View>
     );
   }
 
   return (
     <>
-      <StatusBar style="dark" backgroundColor={COLORS.ivory} />
+      <StatusBar
+        style={theme === "dark" ? "light" : "dark"}
+        backgroundColor={colors.ivory}
+      />
       <Stack
         screenOptions={{
           headerShown: false,
-          contentStyle: { backgroundColor: COLORS.ivory },
+          contentStyle: { backgroundColor: colors.ivory },
         }}
       >
         <Stack.Screen name="(auth)" />
@@ -111,8 +116,10 @@ function RootNavigator() {
 
 export default function RootLayout() {
   return (
-    <AuthProvider>
-      <RootNavigator />
-    </AuthProvider>
+    <ThemeProvider>
+      <AuthProvider>
+        <RootNavigator />
+      </AuthProvider>
+    </ThemeProvider>
   );
 }

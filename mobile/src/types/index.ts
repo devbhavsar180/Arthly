@@ -486,6 +486,7 @@ export interface EnhancedAnalyticsResponse {
 export interface AdminDashboardStats {
   total_users: number;
   active_users: number;
+  inactive_users?: number;
   active_last_30d: number;
   new_registrations_today: number;
   new_registrations_7d: number;
@@ -493,12 +494,43 @@ export interface AdminDashboardStats {
   verified_mobile_users: number;
   verified_mobile_rate: number;
   total_transactions_count: number;
+  total_categories_count?: number;
+  total_bank_accounts_count?: number;
   total_voice_entries_count: number;
   total_screenshots_count: number;
   total_reconciliations_count: number;
   total_goals_count: number;
   total_budgets_count: number;
   registration_trend: { date: string; count: number }[];
+}
+
+export interface AdminTransactionRecordOut {
+  id: string;
+  user_id: string;
+  user_name?: string | null;
+  amount: number;
+  type: string;
+  category_name?: string | null;
+  date: string;
+  description?: string | null;
+  payment_mode?: string | null;
+  created_at: string;
+}
+
+export interface AdminBudgetRecordOut {
+  id: string;
+  user_id: string;
+  user_name?: string | null;
+  month: number;
+  year: number;
+  overall_limit?: number | null;
+  created_at: string;
+}
+
+export interface AdminResetPasswordResponse {
+  message: string;
+  user_id: string;
+  temporary_password: string;
 }
 
 export interface AdminUserItem {

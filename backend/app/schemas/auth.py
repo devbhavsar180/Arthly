@@ -1,6 +1,8 @@
 from datetime import datetime
 from typing import Literal
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
+
+from app.core.security import validate_strong_password
 
 
 class UserSettingsOut(BaseModel):
@@ -32,6 +34,12 @@ class RegisterRequest(BaseModel):
     password: str = Field(..., min_length=8, max_length=128)
     mobile_number: str | None = Field(default=None, max_length=20)
 
+    @field_validator("password")
+    @classmethod
+    def check_password_strength(cls, v: str) -> str:
+        validate_strong_password(v)
+        return v
+
 
 class RegisterWithOtpRequest(BaseModel):
     full_name: str = Field(..., min_length=2, max_length=120)
@@ -40,6 +48,12 @@ class RegisterWithOtpRequest(BaseModel):
     password: str = Field(..., min_length=8, max_length=128)
     verification_token: str | None = Field(default=None, max_length=255)
     otp: str | None = Field(default=None, min_length=6, max_length=6)
+
+    @field_validator("password")
+    @classmethod
+    def check_password_strength(cls, v: str) -> str:
+        validate_strong_password(v)
+        return v
 
 
 class LoginRequest(BaseModel):
@@ -99,6 +113,12 @@ class ResetPasswordOtpRequest(BaseModel):
     new_password: str = Field(..., min_length=8, max_length=128)
     confirm_password: str = Field(..., min_length=8, max_length=128)
 
+    @field_validator("new_password")
+    @classmethod
+    def check_new_password_strength(cls, v: str) -> str:
+        validate_strong_password(v)
+        return v
+
     @model_validator(mode="after")
     def passwords_match(self) -> "ResetPasswordOtpRequest":
         if self.new_password != self.confirm_password:
@@ -135,3 +155,9 @@ class ForgotPasswordResponse(BaseModel):
 class ResetPasswordRequest(BaseModel):
     token: str = Field(..., min_length=10, max_length=255)
     new_password: str = Field(..., min_length=8, max_length=128)
+
+    @field_validator("new_password")
+    @classmethod
+    def check_reset_password_strength(cls, v: str) -> str:
+        validate_strong_password(v)
+        return v

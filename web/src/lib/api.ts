@@ -1,6 +1,9 @@
 import {
   AdminAnnouncementItem,
+  AdminBudgetRecordOut,
   AdminDashboardStats,
+  AdminResetPasswordResponse,
+  AdminTransactionRecordOut,
   AdminUserItem,
   AppConfigItem,
   AppNotification,
@@ -311,6 +314,8 @@ export const api = {
     request<User>("/settings/profile", { method: "PUT", body: JSON.stringify(body) }),
   updateCurrency: (body: { currency_code: string; currency_symbol: string }) =>
     request<UserSettings>("/settings/currency", { method: "PUT", body: JSON.stringify(body) }),
+  updateTheme: (body: { theme: "light" | "dark" }) =>
+    request<UserSettings>("/settings/theme", { method: "PUT", body: JSON.stringify(body) }),
   changePassword: (body: { current_password: string; new_password: string }) =>
     request<{ message: string }>("/settings/change-password", {
       method: "POST",
@@ -537,4 +542,18 @@ export const api = {
       body: JSON.stringify({ value }),
     }),
   getAdminLogs: () => request<{ admin_logs: any[]; system_logs: any[] }>("/admin/logs"),
+  adminLogin: (body: { email?: string; mobile_number?: string; identifier?: string; password: string }) =>
+    request<TokenResponse>("/auth/admin-login", { method: "POST", body: JSON.stringify(body) }, false),
+  adminResetUserPassword: (userId: string) =>
+    request<AdminResetPasswordResponse>(`/admin/users/${userId}/reset-password`, { method: "POST" }),
+  adminDeleteUser: (userId: string) =>
+    request<{ message: string }>(`/admin/users/${userId}`, { method: "DELETE" }),
+  adminListTransactions: (params?: { skip?: number; limit?: number; type?: string; search?: string }) =>
+    request<AdminTransactionRecordOut[]>(`/admin/records/transactions${buildQuery(params || {})}`),
+  adminDeleteTransaction: (txId: string) =>
+    request<{ message: string }>(`/admin/records/transactions/${txId}`, { method: "DELETE" }),
+  adminListBudgets: (params?: { skip?: number; limit?: number }) =>
+    request<AdminBudgetRecordOut[]>(`/admin/records/budgets${buildQuery(params || {})}`),
+  adminDeleteBudget: (budgetId: string) =>
+    request<{ message: string }>(`/admin/records/budgets/${budgetId}`, { method: "DELETE" }),
 };

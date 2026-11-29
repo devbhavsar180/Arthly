@@ -4,7 +4,10 @@ import * as Sharing from "expo-sharing";
 import { Platform } from "react-native";
 import {
   AdminAnnouncementItem,
+  AdminBudgetRecordOut,
   AdminDashboardStats,
+  AdminResetPasswordResponse,
+  AdminTransactionRecordOut,
   AdminUserItem,
   AppConfigItem,
   AppNotification,
@@ -334,6 +337,8 @@ export const mobileApi = {
   },
 
   // Settings & Backups
+  updateTheme: (body: { theme: "light" | "dark" }) =>
+    request<UserSettings>("/settings/theme", { method: "PUT", body: JSON.stringify(body) }),
   updateProfile: (body: { full_name: string; email: string }) =>
     request<User>("/settings/profile", { method: "PUT", body: JSON.stringify(body) }),
   updateCurrency: (body: { currency_code: string; currency_symbol: string }) =>
@@ -531,4 +536,16 @@ export const mobileApi = {
       method: "PUT",
       body: JSON.stringify({ value }),
     }),
+  adminResetUserPassword: (userId: string) =>
+    request<AdminResetPasswordResponse>(`/admin/users/${userId}/reset-password`, { method: "POST" }),
+  adminDeleteUser: (userId: string) =>
+    request<{ message: string }>(`/admin/users/${userId}`, { method: "DELETE" }),
+  adminListTransactions: (params?: { skip?: number; limit?: number; type?: string; search?: string }) =>
+    request<AdminTransactionRecordOut[]>(`/admin/records/transactions${buildQuery(params || {})}`),
+  adminDeleteTransaction: (txId: string) =>
+    request<{ message: string }>(`/admin/records/transactions/${txId}`, { method: "DELETE" }),
+  adminListBudgets: (params?: { skip?: number; limit?: number }) =>
+    request<AdminBudgetRecordOut[]>(`/admin/records/budgets${buildQuery(params || {})}`),
+  adminDeleteBudget: (budgetId: string) =>
+    request<{ message: string }>(`/admin/records/budgets/${budgetId}`, { method: "DELETE" }),
 };

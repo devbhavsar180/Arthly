@@ -2,7 +2,8 @@ from datetime import date
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
+from app.core.security import validate_strong_password
 
 
 class ProfileUpdateRequest(BaseModel):
@@ -19,9 +20,19 @@ class VoiceLanguageUpdateRequest(BaseModel):
     preferred_voice_language: Literal["gu", "en", "hi", "auto"] = Field(..., description="Preferred voice recognition language")
 
 
+class ThemeUpdateRequest(BaseModel):
+    theme: Literal["light", "dark"] = Field(..., description="User interface theme preference")
+
+
 class ChangePasswordRequest(BaseModel):
     current_password: str = Field(..., min_length=1, max_length=128)
     new_password: str = Field(..., min_length=8, max_length=128)
+
+    @field_validator("new_password")
+    @classmethod
+    def validate_password_strength(cls, v: str) -> str:
+        validate_strong_password(v)
+        return v
 
 
 class DeleteAccountRequest(BaseModel):

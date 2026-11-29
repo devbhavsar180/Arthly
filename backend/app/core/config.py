@@ -36,6 +36,8 @@ class Settings(BaseSettings):
     OTP_RESEND_COOLDOWN_SECONDS: int = 60
     OTP_MAX_ATTEMPTS: int = 5
     OTP_RATE_LIMIT_PER_HOUR: int = 5
+    DEV_TEST_OTP: str = "123456"
+    ALLOW_DEV_TEST_OTP: bool = True
     SMS_PROVIDER: str = "console"  # console | twilio | fast2sms | msg91
     TWILIO_ACCOUNT_SID: str = ""
     TWILIO_AUTH_TOKEN: str = ""

@@ -281,6 +281,7 @@ class EnhancedAnalyticsResponse(BaseModel):
 class AdminDashboardStats(BaseModel):
     total_users: int
     active_users: int
+    inactive_users: int = 0
     active_last_30d: int
     new_registrations_today: int
     new_registrations_7d: int
@@ -288,12 +289,43 @@ class AdminDashboardStats(BaseModel):
     verified_mobile_users: int
     verified_mobile_rate: float
     total_transactions_count: int
+    total_categories_count: int = 0
+    total_bank_accounts_count: int = 0
     total_voice_entries_count: int
     total_screenshots_count: int
     total_reconciliations_count: int
     total_goals_count: int
     total_budgets_count: int
     registration_trend: list[dict[str, Any]]
+
+
+class AdminResetPasswordResponse(BaseModel):
+    message: str
+    user_id: str
+    temporary_password: str
+
+
+class AdminTransactionRecordOut(BaseModel):
+    id: str
+    user_id: str
+    user_name: str | None = None
+    amount: float
+    type: str
+    category_name: str | None = None
+    date: date
+    description: str | None = None
+    payment_mode: str | None = None
+    created_at: datetime
+
+
+class AdminBudgetRecordOut(BaseModel):
+    id: str
+    user_id: str
+    user_name: str | None = None
+    month: int
+    year: int
+    overall_limit: float | None = None
+    created_at: datetime
 
 
 class AdminUserOut(BaseModel):

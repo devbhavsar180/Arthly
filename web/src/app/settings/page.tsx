@@ -15,10 +15,18 @@ import {
   Check,
   AlertTriangle,
   Mic,
+  Sun,
+  Moon,
+  Sparkles,
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
+import { useTheme } from "@/lib/theme-context";
+import {
+  PasswordInputWithRules,
+  evaluatePassword,
+} from "@/components/auth/PasswordStrengthChecklist";
 import { Category, TransactionType } from "@/types";
 
 const CURRENCY_PRESETS = [
@@ -30,6 +38,7 @@ const CURRENCY_PRESETS = [
 
 export default function SettingsPage() {
   const { user, refreshUser, logout } = useAuth();
+  const { theme, setTheme } = useTheme();
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
 
@@ -183,8 +192,9 @@ export default function SettingsPage() {
 
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (newPassword.length < 8) {
-      setError("New password must be at least 8 characters.");
+    const rules = evaluatePassword(newPassword);
+    if (!rules.isValid) {
+      setError("New password does not satisfy all security requirements.");
       return;
     }
     setChangingPass(true);
@@ -308,6 +318,43 @@ export default function SettingsPage() {
               {savingProfile ? "Saving..." : "Update Profile"}
             </button>
           </form>
+
+          {/* Theme Preference */}
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-card p-5 space-y-4">
+            <div className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
+              <Sparkles className="w-4 h-4 text-brand-600 dark:text-brand-400" />
+              Theme & Appearance
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Customize the look and feel of your Arthly personal finance interface.
+            </p>
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => setTheme("light")}
+                className={`flex items-center justify-center gap-2.5 p-3 rounded-xl border text-xs font-semibold transition ${
+                  theme === "light"
+                    ? "border-brand-500 bg-brand-50/70 text-brand-800 shadow-2xs"
+                    : "border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700/60"
+                }`}
+              >
+                <Sun className={`w-4 h-4 ${theme === "light" ? "text-brand-600" : "text-slate-400"}`} />
+                <span>Light Theme</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setTheme("dark")}
+                className={`flex items-center justify-center gap-2.5 p-3 rounded-xl border text-xs font-semibold transition ${
+                  theme === "dark"
+                    ? "border-brand-500 bg-brand-950/60 text-brand-300 shadow-2xs"
+                    : "border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700/60"
+                }`}
+              >
+                <Moon className={`w-4 h-4 ${theme === "dark" ? "text-amber-400" : "text-slate-400"}`} />
+                <span>Dark Theme</span>
+              </button>
+            </div>
+          </div>
 
           <form
             onSubmit={handleSaveCurrency}
@@ -504,37 +551,34 @@ export default function SettingsPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           <form
             onSubmit={handleChangePassword}
-            className="bg-white rounded-2xl border border-slate-200/80 shadow-card p-5 space-y-4"
+            className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-card p-5 space-y-4"
           >
-            <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
+            <div className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
               <Lock className="w-4 h-4 text-brand-600" />
               Change Password
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">Current Password</label>
+              <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Current Password</label>
               <input
                 type="password"
                 required
                 value={currentPassword}
                 onChange={(e) => setCurrentPassword(e.target.value)}
-                className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-ivory text-sm"
+                className="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-ivory dark:bg-slate-800 text-sm text-slate-900 dark:text-white"
               />
             </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">New Password (min 8 chars)</label>
-              <input
-                type="password"
-                required
-                minLength={8}
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-ivory text-sm"
-              />
-            </div>
+            <PasswordInputWithRules
+              id="settings-new-password"
+              label="New Password"
+              value={newPassword}
+              onChange={setNewPassword}
+              required
+              showChecklistAlways={newPassword.length > 0}
+            />
             <button
               type="submit"
-              disabled={changingPass}
-              className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold disabled:opacity-60"
+              disabled={changingPass || !evaluatePassword(newPassword).isValid}
+              className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-brand-600 dark:hover:bg-brand-700 text-white text-xs font-semibold disabled:opacity-60"
             >
               {changingPass ? "Updating..." : "Change Password"}
             </button>
