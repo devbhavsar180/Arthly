@@ -8,7 +8,7 @@ import {
   Modal,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { COLORS } from "@/lib/format";
+import { AppThemeColors, useTheme } from "@/lib/theme-context";
 
 export interface PasswordRules {
   minLength: boolean;
@@ -34,16 +34,18 @@ interface Props {
   value: string;
   onChangeText: (text: string) => void;
   placeholder?: string;
-  colors?: typeof COLORS;
+  colors?: AppThemeColors;
 }
 
 export function PasswordInputWithRules({
   label = "Password",
   value,
   onChangeText,
-  placeholder = "••••••••",
-  colors = COLORS,
+  placeholder = "Enter Password",
+  colors: propColors,
 }: Props) {
+  const { colors: themeColors } = useTheme();
+  const colors = propColors || themeColors;
   const [showPassword, setShowPassword] = useState(false);
   const [infoModalVisible, setInfoModalVisible] = useState(false);
   const rules = evaluatePassword(value);

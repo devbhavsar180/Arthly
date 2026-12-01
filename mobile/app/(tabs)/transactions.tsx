@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -16,11 +16,14 @@ import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { mobileApi } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
-import { COLORS, formatCurrency, formatDisplayDate } from "@/lib/format";
+import { AppThemeColors, useTheme } from "@/lib/theme-context";
+import { formatCurrency, formatDisplayDate } from "@/lib/format";
 import { Transaction, TransactionType } from "@/types";
 
 export default function TransactionsScreen() {
   const { currencySymbol } = useAuth();
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState<TransactionType | "">("");
@@ -83,13 +86,13 @@ export default function TransactionsScreen() {
       <View style={styles.top}>
         <Text style={styles.title}>Transactions</Text>
         <View style={styles.searchWrap}>
-          <Ionicons name="search" size={16} color={COLORS.textLight} />
+          <Ionicons name="search" size={16} color={colors.textLight} />
           <TextInput
             style={styles.searchInput}
             value={search}
             onChangeText={setSearch}
             placeholder="Search by title..."
-            placeholderTextColor={COLORS.textLight}
+            placeholderTextColor={colors.textLight}
             returnKeyType="search"
             onSubmitEditing={() => loadList(false)}
           />
@@ -122,7 +125,7 @@ export default function TransactionsScreen() {
         <View style={styles.summaryStrip}>
           <View style={styles.stripItem}>
             <Text style={styles.stripLabel}>Income</Text>
-            <Text style={[styles.stripVal, { color: COLORS.sage }]}>{fmt(totals.income)}</Text>
+            <Text style={[styles.stripVal, { color: colors.sage }]}>{fmt(totals.income)}</Text>
           </View>
           <View style={styles.stripItem}>
             <Text style={styles.stripLabel}>Expenses</Text>
@@ -130,20 +133,20 @@ export default function TransactionsScreen() {
           </View>
           <View style={styles.stripItem}>
             <Text style={styles.stripLabel}>Net</Text>
-            <Text style={[styles.stripVal, { color: COLORS.brand }]}>{fmt(totals.net)}</Text>
+            <Text style={[styles.stripVal, { color: colors.brand }]}>{fmt(totals.net)}</Text>
           </View>
         </View>
       </View>
 
       {loading && !refreshing ? (
-        <ActivityIndicator size="large" color={COLORS.brand} style={{ marginTop: 40 }} />
+        <ActivityIndicator size="large" color={colors.brand} style={{ marginTop: 40 }} />
       ) : (
         <FlatList
           data={items}
           keyExtractor={(item) => item.id}
           contentContainerStyle={styles.listContent}
           refreshControl={
-            <RefreshControl refreshing={refreshing} onRefresh={() => loadList(true)} tintColor={COLORS.brand} />
+            <RefreshControl refreshing={refreshing} onRefresh={() => loadList(true)} tintColor={colors.brand} />
           }
           ListEmptyComponent={
             <View style={styles.emptyBox}>
@@ -161,7 +164,7 @@ export default function TransactionsScreen() {
                 }
                 onLongPress={() => confirmDelete(item)}
               >
-                <View style={[styles.txIcon, { backgroundColor: `${item.category_color}1F` }]}>
+                <View style={[styles.txIcon, { backgroundColor: `${item.category_color}22` }]}>
                   <Ionicons
                     name={isInc ? "arrow-up" : "arrow-down"}
                     size={17}
@@ -179,12 +182,12 @@ export default function TransactionsScreen() {
                   </Text>
                 </View>
                 <View style={{ alignItems: "flex-end", gap: 4 }}>
-                  <Text style={[styles.txAmt, { color: isInc ? COLORS.sage : COLORS.text }]}>
+                  <Text style={[styles.txAmt, { color: isInc ? colors.sage : colors.text }]}>
                     {isInc ? "+" : "-"}
                     {fmt(item.amount)}
                   </Text>
                   <TouchableOpacity onPress={() => confirmDelete(item)}>
-                    <Ionicons name="trash-outline" size={16} color={COLORS.textLight} />
+                    <Ionicons name="trash-outline" size={16} color={colors.textLight} />
                   </TouchableOpacity>
                 </View>
               </TouchableOpacity>
@@ -196,61 +199,62 @@ export default function TransactionsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: COLORS.ivory },
-  top: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 8, gap: 10 },
-  title: { fontSize: 22, fontWeight: "800", color: COLORS.text },
-  searchWrap: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    backgroundColor: COLORS.surface,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-  },
-  searchInput: { flex: 1, fontSize: 14, color: COLORS.text, padding: 0 },
-  chipRow: { flexDirection: "row", gap: 8, alignItems: "center" },
-  chip: {
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 12,
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  chipActive: { backgroundColor: COLORS.brand, borderColor: COLORS.brand },
-  chipText: { fontSize: 12, fontWeight: "600", color: COLORS.textMuted },
-  chipTextActive: { color: "#FFFFFF" },
-  summaryStrip: {
-    flexDirection: "row",
-    backgroundColor: COLORS.surface,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: 10,
-  },
-  stripItem: { flex: 1, alignItems: "center" },
-  stripLabel: { fontSize: 10, color: COLORS.textMuted, fontWeight: "600" },
-  stripVal: { fontSize: 13, fontWeight: "800", color: COLORS.text, marginTop: 2 },
-  listContent: { padding: 16, paddingTop: 6, gap: 10, paddingBottom: 32 },
-  txCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    backgroundColor: COLORS.surface,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: 13,
-  },
-  txIcon: { width: 40, height: 40, borderRadius: 12, alignItems: "center", justifyContent: "center" },
-  txTitle: { fontSize: 14, fontWeight: "700", color: COLORS.text },
-  txMeta: { fontSize: 11, color: COLORS.textMuted, marginTop: 2 },
-  txAmt: { fontSize: 14, fontWeight: "800" },
-  emptyBox: { alignItems: "center", paddingVertical: 48 },
-  emptyTitle: { fontSize: 15, fontWeight: "700", color: COLORS.textMuted },
-  emptySub: { fontSize: 12, color: COLORS.textLight, marginTop: 4 },
-});
+const createStyles = (colors: AppThemeColors) =>
+  StyleSheet.create({
+    safe: { flex: 1, backgroundColor: colors.ivory },
+    top: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 8, gap: 10 },
+    title: { fontSize: 22, fontWeight: "800", color: colors.text },
+    searchWrap: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+      backgroundColor: colors.surface,
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: colors.border,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+    },
+    searchInput: { flex: 1, fontSize: 14, color: colors.text, padding: 0 },
+    chipRow: { flexDirection: "row", gap: 8, alignItems: "center" },
+    chip: {
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+      borderRadius: 12,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    chipActive: { backgroundColor: colors.brand, borderColor: colors.brand },
+    chipText: { fontSize: 12, fontWeight: "600", color: colors.textMuted },
+    chipTextActive: { color: "#FFFFFF" },
+    summaryStrip: {
+      flexDirection: "row",
+      backgroundColor: colors.surface,
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: colors.border,
+      padding: 10,
+    },
+    stripItem: { flex: 1, alignItems: "center" },
+    stripLabel: { fontSize: 10, color: colors.textMuted, fontWeight: "600" },
+    stripVal: { fontSize: 13, fontWeight: "800", color: colors.text, marginTop: 2 },
+    listContent: { padding: 16, paddingTop: 6, gap: 10, paddingBottom: 32 },
+    txCard: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 12,
+      backgroundColor: colors.surface,
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: colors.border,
+      padding: 13,
+    },
+    txIcon: { width: 40, height: 40, borderRadius: 12, alignItems: "center", justifyContent: "center" },
+    txTitle: { fontSize: 14, fontWeight: "700", color: colors.text },
+    txMeta: { fontSize: 11, color: colors.textMuted, marginTop: 2 },
+    txAmt: { fontSize: 14, fontWeight: "800" },
+    emptyBox: { alignItems: "center", paddingVertical: 48 },
+    emptyTitle: { fontSize: 15, fontWeight: "700", color: colors.textMuted },
+    emptySub: { fontSize: 12, color: colors.textLight, marginTop: 4 },
+  });

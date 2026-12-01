@@ -5,7 +5,6 @@ import re
 import secrets
 from datetime import datetime, timedelta, timezone
 
-import httpx
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
@@ -57,48 +56,10 @@ def _hash_token(raw: str) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
-def _dispatch_sms(mobile_number: str, otp: str, purpose: str) -> tuple[bool, str]:
-    """Dispatch OTP via configured SMS provider (Twilio, Fast2SMS, MSG91) or local console sandbox."""
-    settings = get_settings()
-    provider = (settings.SMS_PROVIDER or "console").strip().lower()
-    message_text = f"Your Arthly verification code is {otp}. Valid for {settings.OTP_EXPIRE_MINUTES} minutes. Do not share."
-
-    try:
-        if provider == "twilio" and settings.TWILIO_ACCOUNT_SID and settings.TWILIO_AUTH_TOKEN and settings.TWILIO_FROM_NUMBER:
-            url = f"https://api.twilio.com/2010-04-01/Accounts/{settings.TWILIO_ACCOUNT_SID}/Messages.json"
-            with httpx.Client(timeout=10.0) as client:
-                resp = client.post(
-                    url,
-                    auth=(settings.TWILIO_ACCOUNT_SID, settings.TWILIO_AUTH_TOKEN),
-                    data={"From": settings.TWILIO_FROM_NUMBER, "To": mobile_number, "Body": message_text},
-                )
-            return resp.status_code in (200, 201), "twilio"
-
-        if provider == "fast2sms" and settings.FAST2SMS_API_KEY:
-            local_10 = mobile_number[-10:]
-            with httpx.Client(timeout=10.0) as client:
-                resp = client.post(
-                    "https://www.fast2sms.com/dev/bulkV2",
-                    headers={"authorization": settings.FAST2SMS_API_KEY},
-                    json={"route": "otp", "variables_values": otp, "numbers": local_10},
-                )
-            return resp.status_code == 200, "fast2sms"
-
-        if provider == "msg91" and settings.MSG91_AUTH_KEY and settings.MSG91_TEMPLATE_ID:
-            with httpx.Client(timeout=10.0) as client:
-                resp = client.post(
-                    "https://control.msg91.com/api/v5/otp",
-                    headers={"authkey": settings.MSG91_AUTH_KEY},
-                    params={"template_id": settings.MSG91_TEMPLATE_ID, "mobile": mobile_number.lstrip("+"), "otp": otp},
-                )
-            return resp.status_code == 200, "msg91"
-    except Exception:
-        logger.warning("SMS provider '%s' dispatch error for purpose=%s", provider, purpose)
-        return False, provider
-
-    # Console / dev sandbox mode — never log the raw OTP to stdout/log files
-    logger.info("OTP generated in sandbox console mode for purpose=%s", purpose)
-    return True, "console"
+def _dispatch_local_demo_otp(purpose: str) -> tuple[bool, str]:
+    """Local/Demo application-based OTP mode (never calls external SMS providers or sends real SMS)."""
+    logger.info("Local/Demo OTP generated inside application for purpose=%s (no SMS sent)", purpose)
+    return True, "local"
 
 
 def request_otp(
@@ -166,11 +127,13 @@ def request_otp(
         if not existing_user or not existing_user.is_active:
             if purpose == "FORGOT_PASSWORD":
                 return {
-                    "message": "If this mobile number is registered, a 6-digit OTP has been sent.",
+                    "message": "If this mobile number is registered, a 4-digit Local/Demo OTP has been generated.",
                     "mobile_number": mobile,
                     "expires_in_seconds": settings.OTP_EXPIRE_MINUTES * 60,
                     "cooldown_seconds": settings.OTP_RESEND_COOLDOWN_SECONDS,
+                    "demo_otp": None,
                     "dev_otp": None,
+                    "is_demo_otp": True,
                 }
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -184,7 +147,8 @@ def request_otp(
         OtpVerification.used == False,  # noqa: E712
     ).update({"used": True})
 
-    otp_code = str(secrets.randbelow(900000) + 100000)
+    # Generate secure random 4-digit Local/Demo OTP (1000 - 9999)
+    otp_code = f"{secrets.randbelow(9000) + 1000}"
     expires_at = now + timedelta(minutes=settings.OTP_EXPIRE_MINUTES)
     target_user_id = current_user.id if current_user else (existing_user.id if existing_user else None)
 
@@ -204,12 +168,7 @@ def request_otp(
     db.add(record)
     db.commit()
 
-    sent_ok, provider = _dispatch_sms(mobile, otp_code, purpose)
-    if not sent_ok and settings.APP_ENV == "production":
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Unable to send verification SMS right now. Please try again shortly.",
-        )
+    _dispatch_local_demo_otp(purpose)
 
     # Informative in-app OTP notice (only for existing users, never storing raw OTP)
     if target_user_id:
@@ -218,24 +177,18 @@ def request_otp(
         create_notification(
             db=db,
             user_id=target_user_id,
-            title="Security OTP Requested",
-            message=f"A 6-digit OTP was requested for {purpose.replace('_', ' ').lower()} on your mobile number.",
+            title="Local Security OTP Requested",
+            message=f"A 4-digit Local/Demo OTP was generated for {purpose.replace('_', ' ').lower()} on your mobile number.",
             notification_type="OTP_SECURITY",
             severity="info",
             action_url="/settings",
         )
         db.commit()
 
-    show_dev_otp = (
-        otp_code
-        if (settings.APP_ENV != "production" and provider == "console")
-        else None
-    )
-
     generic_msg = (
-        "If this mobile number is registered, a 6-digit OTP has been sent."
+        "If this mobile number is registered, a 4-digit Local/Demo OTP has been generated."
         if purpose == "FORGOT_PASSWORD"
-        else f"A 6-digit verification OTP has been sent to {mobile}."
+        else f"Local/Demo 4-digit OTP generated for {mobile}."
     )
 
     return {
@@ -243,7 +196,9 @@ def request_otp(
         "mobile_number": mobile,
         "expires_in_seconds": settings.OTP_EXPIRE_MINUTES * 60,
         "cooldown_seconds": settings.OTP_RESEND_COOLDOWN_SECONDS,
-        "dev_otp": show_dev_otp,
+        "demo_otp": otp_code,
+        "dev_otp": otp_code,
+        "is_demo_otp": True,
     }
 
 
@@ -254,7 +209,7 @@ def verify_otp_code(
     purpose: str,
     consume_immediately: bool = False,
 ) -> tuple[OtpVerification, str | None]:
-    """Verify a 6-digit OTP with attempt limits and expiry check.
+    """Verify a 4-digit Local/Demo OTP with attempt limits and expiry check.
     Returns (OtpVerification record, raw verification_token if not consumed immediately).
     """
     try:
@@ -263,10 +218,10 @@ def verify_otp_code(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
 
     clean_otp = otp_code.strip()
-    if not clean_otp.isdigit() or len(clean_otp) != 6:
+    if not clean_otp.isdigit() or len(clean_otp) != 4:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="OTP must be a 6-digit code.",
+            detail="OTP must be a 4-digit code.",
         )
 
     record = (

@@ -1,8 +1,9 @@
-import React from "react";
+import React, { useMemo } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import Svg, { Circle, G, Rect, Text as SvgText } from "react-native-svg";
 import { CategoryBreakdownItem, MonthlyTrendItem } from "@/types";
-import { COLORS, formatCompact, formatCurrency } from "@/lib/format";
+import { formatCompact, formatCurrency } from "@/lib/format";
+import { AppThemeColors, useTheme } from "@/lib/theme-context";
 
 export function ExpenseDonutChart({
   data,
@@ -11,6 +12,9 @@ export function ExpenseDonutChart({
   data: CategoryBreakdownItem[];
   currencySymbol: string;
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   if (!data.length) {
     return (
       <View style={styles.emptyBox}>
@@ -42,7 +46,7 @@ export function ExpenseDonutChart({
             cx={size / 2}
             cy={size / 2}
             r={radius}
-            stroke="#F1F5F9"
+            stroke={colors.surfaceAlt}
             strokeWidth={strokeWidth}
             fill="none"
           />
@@ -90,14 +94,13 @@ export function IncomeVsExpenseChart({
   data: MonthlyTrendItem[];
   currencySymbol: string;
 }) {
-  // Show the most recent 6 months with activity or first/last 6 months
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   const currentMonth = new Date().getMonth() + 1;
   const startIdx = Math.max(0, Math.min(6, currentMonth - 6));
   const slice = data.slice(startIdx, startIdx + 6);
-  const maxVal = Math.max(
-    1,
-    ...slice.flatMap((m) => [m.income, m.expenses])
-  );
+  const maxVal = Math.max(1, ...slice.flatMap((m) => [m.income, m.expenses]));
 
   const width = 310;
   const height = 156;
@@ -108,11 +111,11 @@ export function IncomeVsExpenseChart({
     <View>
       <View style={styles.chartLegendInline}>
         <View style={styles.inlineLegendItem}>
-          <View style={[styles.dot, { backgroundColor: COLORS.sage }]} />
+          <View style={[styles.dot, { backgroundColor: colors.sage }]} />
           <Text style={styles.inlineLegendText}>Income</Text>
         </View>
         <View style={styles.inlineLegendItem}>
-          <View style={[styles.dot, { backgroundColor: COLORS.brand }]} />
+          <View style={[styles.dot, { backgroundColor: colors.brand }]} />
           <Text style={styles.inlineLegendText}>Expenses</Text>
         </View>
       </View>
@@ -129,7 +132,7 @@ export function IncomeVsExpenseChart({
                 width={12}
                 height={incH}
                 rx={4}
-                fill={COLORS.sage}
+                fill={colors.sage}
               />
               <Rect
                 x={xBase + 15}
@@ -137,13 +140,13 @@ export function IncomeVsExpenseChart({
                 width={12}
                 height={expH}
                 rx={4}
-                fill={COLORS.brand}
+                fill={colors.brand}
               />
               <SvgText
                 x={xBase + 13}
                 y={height - 8}
                 fontSize="10"
-                fill={COLORS.textMuted}
+                fill={colors.textMuted}
                 textAnchor="middle"
               >
                 {m.label}
@@ -166,6 +169,9 @@ export function CategoryBarsList({
   data: CategoryBreakdownItem[];
   currencySymbol: string;
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   if (!data.length) {
     return (
       <View style={styles.emptyBox}>
@@ -203,121 +209,46 @@ export function CategoryBarsList({
   );
 }
 
-const styles = StyleSheet.create({
-  emptyBox: {
-    backgroundColor: COLORS.ivory,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderStyle: "dashed",
-    paddingVertical: 28,
-    alignItems: "center",
-  },
-  emptyText: {
-    color: COLORS.textLight,
-    fontSize: 12,
-    fontWeight: "500",
-  },
-  donutWrap: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 14,
-  },
-  donutSvgWrap: {
-    position: "relative",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  donutCenter: {
-    position: "absolute",
-    alignItems: "center",
-  },
-  donutCenterLabel: {
-    fontSize: 10,
-    color: COLORS.textMuted,
-    fontWeight: "600",
-  },
-  donutCenterVal: {
-    fontSize: 14,
-    color: COLORS.text,
-    fontWeight: "800",
-  },
-  legendCol: {
-    flex: 1,
-    gap: 8,
-  },
-  legendRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 6,
-  },
-  legendLeft: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 7,
-    flex: 1,
-  },
-  dot: {
-    width: 9,
-    height: 9,
-    borderRadius: 5,
-  },
-  legendName: {
-    fontSize: 12,
-    color: COLORS.text,
-    fontWeight: "500",
-    flexShrink: 1,
-  },
-  legendPct: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: COLORS.textMuted,
-  },
-  chartLegendInline: {
-    flexDirection: "row",
-    gap: 16,
-    marginBottom: 6,
-  },
-  inlineLegendItem: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-  },
-  inlineLegendText: {
-    fontSize: 11,
-    color: COLORS.textMuted,
-    fontWeight: "600",
-  },
-  scaleHint: {
-    fontSize: 11,
-    color: COLORS.textLight,
-    textAlign: "right",
-    marginTop: 2,
-  },
-  barHeader: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-  },
-  barName: {
-    fontSize: 13,
-    fontWeight: "600",
-    color: COLORS.text,
-  },
-  barAmt: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: COLORS.text,
-  },
-  barTrack: {
-    height: 8,
-    backgroundColor: "#F1F5F9",
-    borderRadius: 6,
-    overflow: "hidden",
-  },
-  barFill: {
-    height: "100%",
-    borderRadius: 6,
-  },
-});
+const createStyles = (colors: AppThemeColors) =>
+  StyleSheet.create({
+    emptyBox: {
+      backgroundColor: colors.ivory,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderStyle: "dashed",
+      paddingVertical: 28,
+      alignItems: "center",
+    },
+    emptyText: { color: colors.textLight, fontSize: 12, fontWeight: "500" },
+    donutWrap: { flexDirection: "row", alignItems: "center", gap: 14 },
+    donutSvgWrap: { position: "relative", alignItems: "center", justifyContent: "center" },
+    donutCenter: { position: "absolute", alignItems: "center" },
+    donutCenterLabel: { fontSize: 10, color: colors.textMuted, fontWeight: "600" },
+    donutCenterVal: { fontSize: 14, color: colors.text, fontWeight: "800" },
+    legendCol: { flex: 1, gap: 8 },
+    legendRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: 6,
+    },
+    legendLeft: { flexDirection: "row", alignItems: "center", gap: 7, flex: 1 },
+    dot: { width: 9, height: 9, borderRadius: 5 },
+    legendName: { fontSize: 12, color: colors.text, fontWeight: "500", flexShrink: 1 },
+    legendPct: { fontSize: 12, fontWeight: "700", color: colors.textMuted },
+    chartLegendInline: { flexDirection: "row", gap: 16, marginBottom: 6 },
+    inlineLegendItem: { flexDirection: "row", alignItems: "center", gap: 6 },
+    inlineLegendText: { fontSize: 11, color: colors.textMuted, fontWeight: "600" },
+    scaleHint: { fontSize: 11, color: colors.textLight, textAlign: "right", marginTop: 2 },
+    barHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+    barName: { fontSize: 13, fontWeight: "600", color: colors.text },
+    barAmt: { fontSize: 12, fontWeight: "700", color: colors.text },
+    barTrack: {
+      height: 8,
+      backgroundColor: colors.surfaceAlt,
+      borderRadius: 6,
+      overflow: "hidden",
+    },
+    barFill: { height: "100%", borderRadius: 6 },
+  });

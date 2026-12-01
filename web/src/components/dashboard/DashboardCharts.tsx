@@ -22,6 +22,7 @@ import {
   MonthlyTrendItem,
 } from "@/types";
 import { formatCompactCurrency, formatCurrency } from "@/lib/format";
+import { useTheme } from "@/lib/theme-context";
 
 interface DashboardChartsProps {
   expenseBreakdown: CategoryBreakdownItem[];
@@ -42,6 +43,20 @@ export function DashboardCharts({
   currencySymbol,
   currencyCode,
 }: DashboardChartsProps) {
+  const { theme } = useTheme();
+  const isDark = theme === "dark";
+  const gridStroke = isDark ? "#1E293B" : "#E2E8F0";
+  const tickFill = isDark ? "#94A3B8" : "#64748B";
+  const cellStroke = isDark ? "#0F172A" : "#FFFFFF";
+  const tooltipStyle = {
+    borderRadius: "12px",
+    border: isDark ? "1px solid #334155" : "1px solid #E2E8F0",
+    backgroundColor: isDark ? "#0F172A" : "#FFFFFF",
+    color: isDark ? "#F8FAFC" : "#0F172A",
+    boxShadow: "0 6px 20px rgba(15,23,42,0.16)",
+    fontSize: "12px",
+  };
+
   const fmt = (v: number) => formatCurrency(v, currencySymbol, currencyCode);
   const fmtShort = (v: number) => formatCompactCurrency(v, currencySymbol);
 
@@ -72,17 +87,12 @@ export function DashboardCharts({
                       paddingAngle={2}
                     >
                       {expenseBreakdown.map((entry) => (
-                        <Cell key={entry.category_id} fill={entry.color} stroke="#FFFFFF" strokeWidth={2} />
+                        <Cell key={entry.category_id} fill={entry.color} stroke={cellStroke} strokeWidth={2} />
                       ))}
                     </Pie>
                     <Tooltip
                       formatter={(value: number) => fmt(Number(value))}
-                      contentStyle={{
-                        borderRadius: "12px",
-                        border: "1px solid #E2E8F0",
-                        boxShadow: "0 6px 20px rgba(15,23,42,0.08)",
-                        fontSize: "12px",
-                      }}
+                      contentStyle={tooltipStyle}
                     />
                   </PieChart>
                 </ResponsiveContainer>
@@ -116,22 +126,18 @@ export function DashboardCharts({
           <div className="h-60">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={monthlyTrend} margin={{ top: 6, right: 8, left: 0, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
-                <XAxis dataKey="label" tick={{ fill: "#64748B", fontSize: 11 }} axisLine={false} tickLine={false} />
+                <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} vertical={false} />
+                <XAxis dataKey="label" tick={{ fill: tickFill, fontSize: 11 }} axisLine={false} tickLine={false} />
                 <YAxis
                   tickFormatter={fmtShort}
-                  tick={{ fill: "#64748B", fontSize: 11 }}
+                  tick={{ fill: tickFill, fontSize: 11 }}
                   axisLine={false}
                   tickLine={false}
                   width={54}
                 />
                 <Tooltip
                   formatter={(value: number) => fmt(Number(value))}
-                  contentStyle={{
-                    borderRadius: "12px",
-                    border: "1px solid #E2E8F0",
-                    fontSize: "12px",
-                  }}
+                  contentStyle={tooltipStyle}
                 />
                 <Bar dataKey="expenses" name="Expenses" fill="#2563EB" radius={[6, 6, 0, 0]} maxBarSize={28} />
               </BarChart>
@@ -150,18 +156,18 @@ export function DashboardCharts({
           <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={incomeVsExpense} margin={{ top: 6, right: 8, left: 0, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
-                <XAxis dataKey="label" tick={{ fill: "#64748B", fontSize: 11 }} axisLine={false} tickLine={false} />
+                <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} vertical={false} />
+                <XAxis dataKey="label" tick={{ fill: tickFill, fontSize: 11 }} axisLine={false} tickLine={false} />
                 <YAxis
                   tickFormatter={fmtShort}
-                  tick={{ fill: "#64748B", fontSize: 11 }}
+                  tick={{ fill: tickFill, fontSize: 11 }}
                   axisLine={false}
                   tickLine={false}
                   width={54}
                 />
                 <Tooltip
                   formatter={(value: number) => fmt(Number(value))}
-                  contentStyle={{ borderRadius: "12px", border: "1px solid #E2E8F0", fontSize: "12px" }}
+                  contentStyle={tooltipStyle}
                 />
                 <Legend wrapperStyle={{ fontSize: "12px" }} />
                 <Bar dataKey="income" name="Income" fill="#059669" radius={[5, 5, 0, 0]} maxBarSize={18} />
@@ -188,24 +194,24 @@ export function DashboardCharts({
                       <stop offset="95%" stopColor="#2563EB" stopOpacity={0.02} />
                     </linearGradient>
                   </defs>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+                  <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} vertical={false} />
                   <XAxis
                     dataKey="label"
-                    tick={{ fill: "#64748B", fontSize: 10 }}
+                    tick={{ fill: tickFill, fontSize: 10 }}
                     axisLine={false}
                     tickLine={false}
                     interval="preserveStartEnd"
                   />
                   <YAxis
                     tickFormatter={fmtShort}
-                    tick={{ fill: "#64748B", fontSize: 11 }}
+                    tick={{ fill: tickFill, fontSize: 11 }}
                     axisLine={false}
                     tickLine={false}
                     width={54}
                   />
                   <Tooltip
                     formatter={(value: number) => fmt(Number(value))}
-                    contentStyle={{ borderRadius: "12px", border: "1px solid #E2E8F0", fontSize: "12px" }}
+                    contentStyle={tooltipStyle}
                   />
                   <Area
                     type="monotone"

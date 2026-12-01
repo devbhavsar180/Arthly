@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -16,11 +16,14 @@ import * as DocumentPicker from "expo-document-picker";
 import { Ionicons } from "@expo/vector-icons";
 import { ApiError, mobileApi } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
-import { COLORS, formatCurrency, getTodayIso, PAYMENT_MODES } from "@/lib/format";
+import { AppThemeColors, useTheme } from "@/lib/theme-context";
+import { formatCurrency, getTodayIso, PAYMENT_MODES } from "@/lib/format";
 import { PaymentScreenshotRecord, ScreenshotAnalyzeResponse } from "@/types";
 
 export default function ScreenshotImportScreen() {
   const { currencySymbol, currencyCode } = useAuth();
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
   const { sharedUri } = useLocalSearchParams<{ sharedUri?: string }>();
 
@@ -161,7 +164,7 @@ export default function ScreenshotImportScreen() {
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
         <View style={styles.headerRow}>
           <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-            <Ionicons name="close" size={20} color={COLORS.text} />
+            <Ionicons name="close" size={20} color={colors.text} />
           </TouchableOpacity>
           <View style={{ flex: 1 }}>
             <Text style={styles.title}>Smart Screenshot Import</Text>
@@ -187,6 +190,7 @@ export default function ScreenshotImportScreen() {
             value={ocrHintText}
             onChangeText={setOcrHintText}
             placeholder="Paste copied SMS/UPI receipt text if screenshot is blurred"
+            placeholderTextColor={colors.textLight}
           />
 
           {imageUri && !analyzing && (
@@ -194,7 +198,7 @@ export default function ScreenshotImportScreen() {
               style={styles.reanalyzeBtn}
               onPress={() => runAnalysis(imageUri, imageName, imageType, ocrHintText)}
             >
-              <Ionicons name="scan-outline" size={16} color={COLORS.brand} />
+              <Ionicons name="scan-outline" size={16} color={colors.brand} />
               <Text style={styles.reanalyzeText}>Re-Analyze Image</Text>
             </TouchableOpacity>
           )}
@@ -202,7 +206,7 @@ export default function ScreenshotImportScreen() {
 
         {analyzing && (
           <View style={styles.card}>
-            <ActivityIndicator color={COLORS.brand} />
+            <ActivityIndicator color={colors.brand} />
             <Text style={styles.analyzingText}>
               Extracting amount, merchant, category, date & UTR...
             </Text>
@@ -222,7 +226,7 @@ export default function ScreenshotImportScreen() {
 
             {analysis.screenshot.is_duplicate && (
               <View style={styles.dupBox}>
-                <Ionicons name="warning-outline" size={18} color={COLORS.amber} />
+                <Ionicons name="warning-outline" size={18} color={colors.amber} />
                 <Text style={styles.dupText}>
                   Duplicate Warning: {analysis.screenshot.duplicate_reason}
                 </Text>
@@ -329,118 +333,119 @@ export default function ScreenshotImportScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: COLORS.ivory },
-  scroll: { padding: 16, paddingBottom: 32, gap: 12 },
-  headerRow: { flexDirection: "row", alignItems: "center", gap: 10 },
-  backBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  title: { fontSize: 20, fontWeight: "800", color: COLORS.text },
-  sub: { fontSize: 11, color: COLORS.textMuted },
-  card: {
-    backgroundColor: COLORS.surface,
-    borderRadius: 18,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    gap: 8,
-  },
-  cardTitle: { fontSize: 14, fontWeight: "800", color: COLORS.text },
-  pickBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-    backgroundColor: COLORS.brand,
-    paddingVertical: 13,
-    borderRadius: 14,
-  },
-  pickBtnText: { color: "#fff", fontSize: 14, fontWeight: "700" },
-  preview: { width: "100%", height: 220, borderRadius: 12, backgroundColor: "#F1F5F9" },
-  reanalyzeBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-    paddingVertical: 10,
-    borderRadius: 12,
-    backgroundColor: COLORS.brandSoft,
-  },
-  reanalyzeText: { color: COLORS.brand, fontSize: 13, fontWeight: "700" },
-  analyzingText: { textAlign: "center", fontSize: 12, color: COLORS.textMuted },
-  rowBetween: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  confBadge: {
-    fontSize: 11,
-    fontWeight: "700",
-    color: COLORS.brand,
-    backgroundColor: COLORS.brandSoft,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 99,
-  },
-  dupBox: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    backgroundColor: COLORS.amberSoft,
-    padding: 10,
-    borderRadius: 10,
-  },
-  dupText: { flex: 1, fontSize: 11, fontWeight: "700", color: COLORS.amber },
-  label: { fontSize: 12, fontWeight: "700", color: COLORS.text, marginTop: 4 },
-  input: {
-    backgroundColor: COLORS.ivory,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 14,
-    color: COLORS.text,
-  },
-  chip: {
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 99,
-    backgroundColor: COLORS.ivory,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  chipActive: { backgroundColor: COLORS.brand, borderColor: COLORS.brand },
-  chipText: { fontSize: 12, fontWeight: "600", color: COLORS.text },
-  chipTextActive: { color: "#fff", fontWeight: "700" },
-  actionRow: { flexDirection: "row", gap: 10, marginTop: 10 },
-  discardBtn: {
-    flex: 1,
-    paddingVertical: 13,
-    borderRadius: 12,
-    backgroundColor: "#F1F5F9",
-    alignItems: "center",
-  },
-  discardText: { fontSize: 13, fontWeight: "700", color: COLORS.textMuted },
-  confirmBtn: {
-    flex: 2,
-    paddingVertical: 13,
-    borderRadius: 12,
-    backgroundColor: COLORS.sage,
-    alignItems: "center",
-  },
-  confirmText: { fontSize: 13, fontWeight: "700", color: "#fff" },
-  histRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    paddingVertical: 6,
-    borderTopWidth: 1,
-    borderTopColor: "#F1F5F9",
-  },
-  histTitle: { flex: 1, fontSize: 12, fontWeight: "700", color: COLORS.text, paddingRight: 8 },
-  histMeta: { fontSize: 11, color: COLORS.textMuted },
-});
+const createStyles = (colors: AppThemeColors) =>
+  StyleSheet.create({
+    safe: { flex: 1, backgroundColor: colors.ivory },
+    scroll: { padding: 16, paddingBottom: 32, gap: 12 },
+    headerRow: { flexDirection: "row", alignItems: "center", gap: 10 },
+    backBtn: {
+      width: 38,
+      height: 38,
+      borderRadius: 12,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    title: { fontSize: 20, fontWeight: "800", color: colors.text },
+    sub: { fontSize: 11, color: colors.textMuted },
+    card: {
+      backgroundColor: colors.surface,
+      borderRadius: 18,
+      padding: 16,
+      borderWidth: 1,
+      borderColor: colors.border,
+      gap: 8,
+    },
+    cardTitle: { fontSize: 14, fontWeight: "800", color: colors.text },
+    pickBtn: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 8,
+      backgroundColor: colors.brand,
+      paddingVertical: 13,
+      borderRadius: 14,
+    },
+    pickBtnText: { color: "#fff", fontSize: 14, fontWeight: "700" },
+    preview: { width: "100%", height: 220, borderRadius: 12, backgroundColor: colors.surfaceAlt },
+    reanalyzeBtn: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 6,
+      paddingVertical: 10,
+      borderRadius: 12,
+      backgroundColor: colors.brandSoft,
+    },
+    reanalyzeText: { color: colors.brand, fontSize: 13, fontWeight: "700" },
+    analyzingText: { textAlign: "center", fontSize: 12, color: colors.textMuted },
+    rowBetween: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+    confBadge: {
+      fontSize: 11,
+      fontWeight: "700",
+      color: colors.brand,
+      backgroundColor: colors.brandSoft,
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+      borderRadius: 99,
+    },
+    dupBox: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+      backgroundColor: colors.amberSoft,
+      padding: 10,
+      borderRadius: 10,
+    },
+    dupText: { flex: 1, fontSize: 11, fontWeight: "700", color: colors.amber },
+    label: { fontSize: 12, fontWeight: "700", color: colors.text, marginTop: 4 },
+    input: {
+      backgroundColor: colors.ivory,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 12,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      fontSize: 14,
+      color: colors.text,
+    },
+    chip: {
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+      borderRadius: 99,
+      backgroundColor: colors.ivory,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    chipActive: { backgroundColor: colors.brand, borderColor: colors.brand },
+    chipText: { fontSize: 12, fontWeight: "600", color: colors.text },
+    chipTextActive: { color: "#fff", fontWeight: "700" },
+    actionRow: { flexDirection: "row", gap: 10, marginTop: 10 },
+    discardBtn: {
+      flex: 1,
+      paddingVertical: 13,
+      borderRadius: 12,
+      backgroundColor: colors.surfaceAlt,
+      alignItems: "center",
+    },
+    discardText: { fontSize: 13, fontWeight: "700", color: colors.textMuted },
+    confirmBtn: {
+      flex: 2,
+      paddingVertical: 13,
+      borderRadius: 12,
+      backgroundColor: colors.sage,
+      alignItems: "center",
+    },
+    confirmText: { fontSize: 13, fontWeight: "700", color: "#fff" },
+    histRow: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      paddingVertical: 6,
+      borderTopWidth: 1,
+      borderTopColor: colors.divider,
+    },
+    histTitle: { flex: 1, fontSize: 12, fontWeight: "700", color: colors.text, paddingRight: 8 },
+    histMeta: { fontSize: 11, color: colors.textMuted },
+  });

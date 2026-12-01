@@ -15,7 +15,154 @@
   html.dark,
   html.dark body {
     background-color: #081210;
+    color: #F1F5F9;
+    color-scheme: dark;
+  }
+
+  html.dark input,
+  html.dark select,
+  html.dark textarea {
+    color-scheme: dark;
+  }
+}
+
+/* Global Dark Theme surface/text/border fallbacks with low specificity (:where)
+   so explicit Tailwind dark: utility classes always take priority */
+@layer components {
+  :where(html.dark) .bg-white,
+  :where(html.dark) .bg-surface {
+    background-color: #0F172A;
+  }
+
+  :where(html.dark) .bg-ivory,
+  :where(html.dark) .bg-\[\#F8FAFC\],
+  :where(html.dark) .bg-slate-50,
+  :where(html.dark) .bg-slate-50\/70 {
+    background-color: #111C2D;
+  }
+
+  :where(html.dark) .bg-slate-100,
+  :where(html.dark) .bg-slate-100\/80,
+  :where(html.dark) .bg-slate-200 {
+    background-color: #1E293B;
+  }
+
+  :where(html.dark) .border-slate-200,
+  :where(html.dark) .border-slate-200\/80,
+  :where(html.dark) .border-slate-200\/70,
+  :where(html.dark) .border-slate-200\/60,
+  :where(html.dark) .border-slate-100 {
+    border-color: #1E293B;
+  }
+
+  :where(html.dark) .divide-slate-100 > :not([hidden]) ~ :not([hidden]),
+  :where(html.dark) .divide-slate-200 > :not([hidden]) ~ :not([hidden]) {
+    border-color: #1E293B;
+  }
+
+  :where(html.dark) .text-slate-900 {
     color: #F8FAFC;
+  }
+
+  :where(html.dark) .text-slate-800 {
+    color: #E2E8F0;
+  }
+
+  :where(html.dark) .text-slate-700 {
+    color: #CBD5E1;
+  }
+
+  :where(html.dark) .text-slate-600 {
+    color: #94A3B8;
+  }
+
+  :where(html.dark) .text-slate-500 {
+    color: #94A3B8;
+  }
+
+  :where(html.dark) .hover\:bg-slate-50:hover,
+  :where(html.dark) .hover\:bg-slate-50\/70:hover,
+  :where(html.dark) .hover\:bg-slate-100:hover {
+    background-color: #1E293B;
+  }
+
+  /* Colored alert/badge tints in Dark mode */
+  :where(html.dark) .bg-brand-50,
+  :where(html.dark) .bg-brand-50\/90 {
+    background-color: rgba(37, 99, 235, 0.16);
+  }
+  :where(html.dark) .text-brand-700,
+  :where(html.dark) .text-brand-800 {
+    color: #93C5FD;
+  }
+  :where(html.dark) .border-brand-200,
+  :where(html.dark) .border-brand-100 {
+    border-color: rgba(59, 130, 246, 0.35);
+  }
+
+  :where(html.dark) .bg-sage-50,
+  :where(html.dark) .bg-emerald-50 {
+    background-color: rgba(16, 185, 129, 0.15);
+  }
+  :where(html.dark) .text-sage-600,
+  :where(html.dark) .text-sage-700,
+  :where(html.dark) .text-sage-800,
+  :where(html.dark) .text-emerald-700 {
+    color: #6EE7B7;
+  }
+  :where(html.dark) .border-sage-200,
+  :where(html.dark) .border-emerald-200 {
+    border-color: rgba(16, 185, 129, 0.35);
+  }
+
+  :where(html.dark) .bg-rose-50 {
+    background-color: rgba(244, 63, 94, 0.15);
+  }
+  :where(html.dark) .text-rose-600,
+  :where(html.dark) .text-rose-700 {
+    color: #FDA4AF;
+  }
+  :where(html.dark) .border-rose-200 {
+    border-color: rgba(244, 63, 94, 0.35);
+  }
+
+  :where(html.dark) .bg-amber-50,
+  :where(html.dark) .bg-amber-100 {
+    background-color: rgba(245, 158, 11, 0.16);
+  }
+  :where(html.dark) .text-amber-700,
+  :where(html.dark) .text-amber-800 {
+    color: #FCD34D;
+  }
+  :where(html.dark) .border-amber-200,
+  :where(html.dark) .border-amber-200\/80 {
+    border-color: rgba(245, 158, 11, 0.35);
+  }
+
+  :where(html.dark) .bg-indigo-50 {
+    background-color: rgba(99, 102, 241, 0.16);
+  }
+  :where(html.dark) .text-indigo-700 {
+    color: #A5B4FC;
+  }
+  :where(html.dark) .border-indigo-200 {
+    border-color: rgba(99, 102, 241, 0.35);
+  }
+
+  /* Recharts Dark Theme support */
+  html.dark .recharts-default-tooltip {
+    background-color: #0F172A !important;
+    border-color: #334155 !important;
+    color: #F8FAFC !important;
+  }
+  html.dark .recharts-tooltip-item {
+    color: #E2E8F0 !important;
+  }
+  html.dark .recharts-cartesian-grid line {
+    stroke: #1E293B !important;
+  }
+  html.dark .recharts-cartesian-axis-tick-value {
+    fill: #94A3B8 !important;
   }
 }
 
@@ -34,6 +181,9 @@
 ::-webkit-scrollbar-thumb {
   background: #CBD5E1;
   border-radius: 999px;
+}
+html.dark ::-webkit-scrollbar-thumb {
+  background: #334155;
 }
 ::-webkit-scrollbar-thumb:hover {
   background: #94A3B8;

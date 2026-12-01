@@ -31,14 +31,14 @@ class Settings(BaseSettings):
     SMTP_PASSWORD: str = ""
     SMTP_FROM: str = ""
 
-    # Mobile OTP / SMS Settings
+    # Local/Demo Mobile OTP Settings (application-based only, no external SMS provider)
     OTP_EXPIRE_MINUTES: int = 5
-    OTP_RESEND_COOLDOWN_SECONDS: int = 60
+    OTP_RESEND_COOLDOWN_SECONDS: int = 15
     OTP_MAX_ATTEMPTS: int = 5
-    OTP_RATE_LIMIT_PER_HOUR: int = 5
-    DEV_TEST_OTP: str = "123456"
-    ALLOW_DEV_TEST_OTP: bool = True
-    SMS_PROVIDER: str = "console"  # console | twilio | fast2sms | msg91
+    OTP_RATE_LIMIT_PER_HOUR: int = 15
+    DEV_TEST_OTP: str = ""
+    ALLOW_DEV_TEST_OTP: bool = False
+    SMS_PROVIDER: str = "local"  # local application-based demo OTP only
     TWILIO_ACCOUNT_SID: str = ""
     TWILIO_AUTH_TOKEN: str = ""
     TWILIO_FROM_NUMBER: str = ""

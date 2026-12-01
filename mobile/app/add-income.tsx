@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Alert,
   KeyboardAvoidingView,
@@ -15,12 +15,16 @@ import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { ApiError, mobileApi } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
-import { COLORS, getTodayIso } from "@/lib/format";
+import { AppThemeColors, useTheme } from "@/lib/theme-context";
+import { getTodayIso } from "@/lib/format";
 import { Category } from "@/types";
 
 export default function AddIncomeScreen() {
   const router = useRouter();
   const { currencySymbol } = useAuth();
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   const [title, setTitle] = useState("");
   const [amount, setAmount] = useState("");
   const [categoryId, setCategoryId] = useState("");
@@ -74,7 +78,7 @@ export default function AddIncomeScreen() {
     <SafeAreaView style={styles.safe}>
       <View style={styles.topBar}>
         <TouchableOpacity onPress={() => router.back()} style={styles.closeBtn}>
-          <Ionicons name="close" size={22} color={COLORS.text} />
+          <Ionicons name="close" size={22} color={colors.text} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Add Income</Text>
         <View style={{ width: 34 }} />
@@ -89,7 +93,7 @@ export default function AddIncomeScreen() {
               value={amount}
               onChangeText={setAmount}
               placeholder="0.00"
-              placeholderTextColor={COLORS.textLight}
+              placeholderTextColor={colors.textLight}
               keyboardType="decimal-pad"
             />
           </View>
@@ -100,7 +104,7 @@ export default function AddIncomeScreen() {
             value={title}
             onChangeText={setTitle}
             placeholder="e.g., Monthly Salary, Freelance Project"
-            placeholderTextColor={COLORS.textLight}
+            placeholderTextColor={colors.textLight}
           />
 
           <Text style={styles.label}>Income Category *</Text>
@@ -126,6 +130,7 @@ export default function AddIncomeScreen() {
             value={receivedDate}
             onChangeText={setReceivedDate}
             placeholder="YYYY-MM-DD"
+            placeholderTextColor={colors.textLight}
           />
 
           <Text style={styles.label}>Notes (Optional)</Text>
@@ -135,7 +140,7 @@ export default function AddIncomeScreen() {
             onChangeText={setNotes}
             multiline
             placeholder="Optional notes"
-            placeholderTextColor={COLORS.textLight}
+            placeholderTextColor={colors.textLight}
           />
 
           <TouchableOpacity
@@ -151,68 +156,69 @@ export default function AddIncomeScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: COLORS.ivory },
-  topBar: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderColor: COLORS.border,
-    backgroundColor: COLORS.surface,
-  },
-  closeBtn: { padding: 6 },
-  headerTitle: { fontSize: 16, fontWeight: "800", color: COLORS.text },
-  scroll: { padding: 18, paddingBottom: 36 },
-  amountBox: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: COLORS.surface,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    paddingVertical: 18,
-    paddingHorizontal: 16,
-    marginBottom: 14,
-  },
-  currencySym: { fontSize: 30, fontWeight: "800", color: COLORS.sage, marginRight: 6 },
-  amountInput: { fontSize: 32, fontWeight: "800", color: COLORS.text, minWidth: 120 },
-  label: { fontSize: 12, fontWeight: "700", color: COLORS.textMuted, marginTop: 14, marginBottom: 6 },
-  input: {
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    fontSize: 14,
-    color: COLORS.text,
-  },
-  chipWrap: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  chip: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    borderRadius: 12,
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  chipActive: { borderColor: COLORS.sage, backgroundColor: COLORS.sageSoft },
-  chipText: { fontSize: 12, fontWeight: "700", color: COLORS.text },
-  chipTextActive: { color: COLORS.sage },
-  dot: { width: 8, height: 8, borderRadius: 4 },
-  saveBtn: {
-    marginTop: 24,
-    backgroundColor: COLORS.sage,
-    borderRadius: 16,
-    paddingVertical: 15,
-    alignItems: "center",
-  },
-  saveBtnText: { color: "#FFFFFF", fontSize: 15, fontWeight: "800" },
-});
+const createStyles = (colors: AppThemeColors) =>
+  StyleSheet.create({
+    safe: { flex: 1, backgroundColor: colors.ivory },
+    topBar: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      paddingHorizontal: 16,
+      paddingVertical: 12,
+      borderBottomWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+    },
+    closeBtn: { padding: 6 },
+    headerTitle: { fontSize: 16, fontWeight: "800", color: colors.text },
+    scroll: { padding: 18, paddingBottom: 36 },
+    amountBox: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: colors.surface,
+      borderRadius: 20,
+      borderWidth: 1,
+      borderColor: colors.border,
+      paddingVertical: 18,
+      paddingHorizontal: 16,
+      marginBottom: 14,
+    },
+    currencySym: { fontSize: 30, fontWeight: "800", color: colors.sage, marginRight: 6 },
+    amountInput: { fontSize: 32, fontWeight: "800", color: colors.text, minWidth: 120 },
+    label: { fontSize: 12, fontWeight: "700", color: colors.textMuted, marginTop: 14, marginBottom: 6 },
+    input: {
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 14,
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+      fontSize: 14,
+      color: colors.text,
+    },
+    chipWrap: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+    chip: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 6,
+      paddingHorizontal: 12,
+      paddingVertical: 9,
+      borderRadius: 12,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    chipActive: { borderColor: colors.sage, backgroundColor: colors.sageSoft },
+    chipText: { fontSize: 12, fontWeight: "700", color: colors.text },
+    chipTextActive: { color: colors.sage },
+    dot: { width: 8, height: 8, borderRadius: 4 },
+    saveBtn: {
+      marginTop: 24,
+      backgroundColor: colors.sage,
+      borderRadius: 16,
+      paddingVertical: 15,
+      alignItems: "center",
+    },
+    saveBtnText: { color: "#FFFFFF", fontSize: 15, fontWeight: "800" },
+  });

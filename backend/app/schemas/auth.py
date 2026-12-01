@@ -47,7 +47,7 @@ class RegisterWithOtpRequest(BaseModel):
     email: EmailStr | None = None
     password: str = Field(..., min_length=8, max_length=128)
     verification_token: str | None = Field(default=None, max_length=255)
-    otp: str | None = Field(default=None, min_length=6, max_length=6)
+    otp: str | None = Field(default=None, min_length=4, max_length=4)
 
     @field_validator("password")
     @classmethod
@@ -72,7 +72,7 @@ class LoginRequest(BaseModel):
 
 class LoginOtpRequest(BaseModel):
     mobile_number: str = Field(..., min_length=8, max_length=20)
-    otp: str | None = Field(default=None, min_length=6, max_length=6)
+    otp: str | None = Field(default=None, min_length=4, max_length=4)
     verification_token: str | None = Field(default=None, max_length=255)
 
 
@@ -89,13 +89,15 @@ class OtpSendResponse(BaseModel):
     mobile_number: str
     expires_in_seconds: int
     cooldown_seconds: int
-    # Populated ONLY in non-production sandbox console mode when no SMS provider is configured
+    # Local/Demo OTP generated inside the application (no external SMS sent)
+    demo_otp: str | None = None
     dev_otp: str | None = None
+    is_demo_otp: bool = True
 
 
 class OtpVerifyRequest(BaseModel):
     mobile_number: str = Field(..., min_length=8, max_length=20)
-    otp: str = Field(..., min_length=6, max_length=6)
+    otp: str = Field(..., min_length=4, max_length=4)
     purpose: OtpPurpose
 
 
@@ -109,7 +111,7 @@ class OtpVerifyResponse(BaseModel):
 class ResetPasswordOtpRequest(BaseModel):
     mobile_number: str = Field(..., min_length=8, max_length=20)
     verification_token: str | None = Field(default=None, max_length=255)
-    otp: str | None = Field(default=None, min_length=6, max_length=6)
+    otp: str | None = Field(default=None, min_length=4, max_length=4)
     new_password: str = Field(..., min_length=8, max_length=128)
     confirm_password: str = Field(..., min_length=8, max_length=128)
 
@@ -128,7 +130,7 @@ class ResetPasswordOtpRequest(BaseModel):
 
 class VerifyMobileRequest(BaseModel):
     mobile_number: str = Field(..., min_length=8, max_length=20)
-    otp: str | None = Field(default=None, min_length=6, max_length=6)
+    otp: str | None = Field(default=None, min_length=4, max_length=4)
     verification_token: str | None = Field(default=None, max_length=255)
 
 

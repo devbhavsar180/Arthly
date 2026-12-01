@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -14,13 +14,16 @@ import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { ApiError, mobileApi } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
-import { COLORS, PAYMENT_MODES } from "@/lib/format";
+import { AppThemeColors, useTheme } from "@/lib/theme-context";
+import { PAYMENT_MODES } from "@/lib/format";
 import { Category, PaymentMode, TransactionType } from "@/types";
 
 export default function EditTransactionScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const { currencySymbol } = useAuth();
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
 
   const [loading, setLoading] = useState(true);
   const [txType, setTxType] = useState<TransactionType>("EXPENSE");
@@ -97,16 +100,16 @@ export default function EditTransactionScreen() {
     <SafeAreaView style={styles.safe}>
       <View style={styles.topBar}>
         <TouchableOpacity onPress={() => router.back()} style={styles.iconBtn}>
-          <Ionicons name="close" size={22} color={COLORS.text} />
+          <Ionicons name="close" size={22} color={colors.text} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Edit Transaction</Text>
         <TouchableOpacity onPress={handleDelete} style={styles.iconBtn}>
-          <Ionicons name="trash-outline" size={20} color={COLORS.rose} />
+          <Ionicons name="trash-outline" size={20} color={colors.rose} />
         </TouchableOpacity>
       </View>
 
       {loading ? (
-        <ActivityIndicator size="large" color={COLORS.brand} style={{ marginTop: 40 }} />
+        <ActivityIndicator size="large" color={colors.brand} style={{ marginTop: 40 }} />
       ) : (
         <ScrollView contentContainerStyle={styles.scroll}>
           <Text style={styles.label}>Title</Text>
@@ -128,7 +131,7 @@ export default function EditTransactionScreen() {
                 onPress={() => setCategoryId(cat.id)}
                 style={[styles.chip, categoryId === cat.id && styles.chipActive]}
               >
-                <Text style={[styles.chipText, categoryId === cat.id && { color: COLORS.brand }]}>
+                <Text style={[styles.chipText, categoryId === cat.id && { color: colors.brand }]}>
                   {cat.name}
                 </Text>
               </TouchableOpacity>
@@ -172,50 +175,51 @@ export default function EditTransactionScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: COLORS.ivory },
-  topBar: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderColor: COLORS.border,
-    backgroundColor: COLORS.surface,
-  },
-  iconBtn: { padding: 6 },
-  headerTitle: { fontSize: 16, fontWeight: "800", color: COLORS.text },
-  scroll: { padding: 18, paddingBottom: 36 },
-  label: { fontSize: 12, fontWeight: "700", color: COLORS.textMuted, marginTop: 14, marginBottom: 6 },
-  input: {
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    fontSize: 14,
-    color: COLORS.text,
-  },
-  chipWrap: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  chip: {
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    borderRadius: 12,
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  chipActive: { borderColor: COLORS.brand, backgroundColor: COLORS.brandSoft },
-  modeActive: { borderColor: COLORS.brand, backgroundColor: COLORS.brand },
-  chipText: { fontSize: 12, fontWeight: "700", color: COLORS.text },
-  saveBtn: {
-    marginTop: 24,
-    backgroundColor: COLORS.brand,
-    borderRadius: 16,
-    paddingVertical: 15,
-    alignItems: "center",
-  },
-  saveBtnText: { color: "#FFFFFF", fontSize: 15, fontWeight: "800" },
-});
+const createStyles = (colors: AppThemeColors) =>
+  StyleSheet.create({
+    safe: { flex: 1, backgroundColor: colors.ivory },
+    topBar: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      paddingHorizontal: 16,
+      paddingVertical: 12,
+      borderBottomWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+    },
+    iconBtn: { padding: 6 },
+    headerTitle: { fontSize: 16, fontWeight: "800", color: colors.text },
+    scroll: { padding: 18, paddingBottom: 36 },
+    label: { fontSize: 12, fontWeight: "700", color: colors.textMuted, marginTop: 14, marginBottom: 6 },
+    input: {
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 14,
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+      fontSize: 14,
+      color: colors.text,
+    },
+    chipWrap: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+    chip: {
+      paddingHorizontal: 12,
+      paddingVertical: 9,
+      borderRadius: 12,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    chipActive: { borderColor: colors.brand, backgroundColor: colors.brandSoft },
+    modeActive: { borderColor: colors.brand, backgroundColor: colors.brand },
+    chipText: { fontSize: 12, fontWeight: "700", color: colors.text },
+    saveBtn: {
+      marginTop: 24,
+      backgroundColor: colors.brand,
+      borderRadius: 16,
+      paddingVertical: 15,
+      alignItems: "center",
+    },
+    saveBtnText: { color: "#FFFFFF", fontSize: 15, fontWeight: "800" },
+  });

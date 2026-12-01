@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Alert,
   KeyboardAvoidingView,
@@ -15,7 +15,8 @@ import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { mobileApi } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
-import { COLORS, getTodayIso, PAYMENT_MODES } from "@/lib/format";
+import { AppThemeColors, useTheme } from "@/lib/theme-context";
+import { getTodayIso, PAYMENT_MODES } from "@/lib/format";
 import { CandidateTransaction, Category, PaymentMode, TransactionType } from "@/types";
 
 const LANGUAGES = [
@@ -35,6 +36,8 @@ const QUICK_EXAMPLES = [
 export default function MobileVoiceEntryScreen() {
   const router = useRouter();
   const { user, currencySymbol } = useAuth();
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const [selectedLang, setSelectedLang] = useState<"gu" | "en" | "hi" | "auto">("gu");
   const [rawText, setRawText] = useState("");
   const [parsing, setParsing] = useState(false);
@@ -164,7 +167,7 @@ export default function MobileVoiceEntryScreen() {
         {/* Header */}
         <View style={styles.header}>
           <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-            <Ionicons name="arrow-back" size={22} color={COLORS.text} />
+            <Ionicons name="arrow-back" size={22} color={colors.text} />
           </TouchableOpacity>
           <View style={{ flex: 1 }}>
             <Text style={styles.headerTitle}>Voice Expense Entry</Text>
@@ -215,7 +218,7 @@ export default function MobileVoiceEntryScreen() {
             <TextInput
               style={styles.textArea}
               placeholder="e.g. Aaje me 150 rupiya nastama kharchya ane 80 rupiya rikshama aapya..."
-              placeholderTextColor={COLORS.textLight}
+              placeholderTextColor={colors.textLight}
               multiline
               numberOfLines={3}
               value={rawText}
@@ -298,7 +301,7 @@ export default function MobileVoiceEntryScreen() {
                       onPress={() => handleRemoveCandidate(i)}
                       style={styles.deleteBtn}
                     >
-                      <Ionicons name="trash-outline" size={18} color={COLORS.rose} />
+                      <Ionicons name="trash-outline" size={18} color={colors.rose} />
                     </TouchableOpacity>
                   </View>
 
@@ -371,289 +374,184 @@ export default function MobileVoiceEntryScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: COLORS.ivory,
-  },
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    backgroundColor: COLORS.surface,
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.border,
-    gap: 12,
-  },
-  backBtn: {
-    padding: 6,
-    borderRadius: 10,
-    backgroundColor: COLORS.ivory,
-  },
-  headerTitle: {
-    fontSize: 17,
-    fontWeight: "800",
-    color: COLORS.text,
-  },
-  headerSub: {
-    fontSize: 11,
-    color: COLORS.textMuted,
-  },
-  scroll: {
-    padding: 16,
-    gap: 14,
-  },
-  card: {
-    backgroundColor: COLORS.surface,
-    borderRadius: 20,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    alignItems: "center",
-  },
-  sectionTitle: {
-    fontSize: 13,
-    fontWeight: "700",
-    color: COLORS.text,
-    alignSelf: "flex-start",
-    marginBottom: 10,
-  },
-  langRow: {
-    flexDirection: "row",
-    gap: 8,
-    width: "100%",
-  },
-  langChip: {
-    flex: 1,
-    paddingVertical: 9,
-    borderRadius: 12,
-    backgroundColor: COLORS.ivory,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    alignItems: "center",
-  },
-  langChipActive: {
-    backgroundColor: "#6366F1",
-    borderColor: "#4F46E5",
-  },
-  langChipText: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: COLORS.textMuted,
-  },
-  langChipTextActive: {
-    color: "#FFFFFF",
-  },
-  micCircle: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    backgroundColor: "#6366F1",
-    alignItems: "center",
-    justifyContent: "center",
-    marginVertical: 8,
-    shadowColor: "#6366F1",
-    shadowOpacity: 0.35,
-    shadowOffset: { width: 0, height: 4 },
-    shadowRadius: 8,
-    elevation: 4,
-  },
-  micPrompt: {
-    fontSize: 15,
-    fontWeight: "700",
-    color: COLORS.text,
-    marginTop: 4,
-  },
-  micHint: {
-    fontSize: 11.5,
-    color: COLORS.textMuted,
-    textAlign: "center",
-    marginHorizontal: 12,
-    marginTop: 2,
-    marginBottom: 12,
-  },
-  textArea: {
-    width: "100%",
-    backgroundColor: COLORS.ivory,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: 12,
-    fontSize: 13,
-    color: COLORS.text,
-    textAlignVertical: "top",
-    minHeight: 70,
-  },
-  exLabel: {
-    fontSize: 11,
-    fontWeight: "600",
-    color: COLORS.textMuted,
-    alignSelf: "flex-start",
-    marginTop: 10,
-    marginBottom: 6,
-  },
-  exWrap: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 6,
-    width: "100%",
-    marginBottom: 12,
-  },
-  exChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 8,
-    backgroundColor: COLORS.ivory,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  exChipText: {
-    fontSize: 11,
-    color: COLORS.text,
-    fontWeight: "600",
-  },
-  parseBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-    backgroundColor: "#6366F1",
-    paddingVertical: 13,
-    borderRadius: 14,
-    width: "100%",
-  },
-  parseBtnText: {
-    color: "#FFFFFF",
-    fontSize: 14,
-    fontWeight: "700",
-  },
-  btnDisabled: {
-    opacity: 0.5,
-  },
-  candidatesCard: {
-    backgroundColor: COLORS.surface,
-    borderRadius: 20,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    gap: 12,
-  },
-  candidatesHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.border,
-    paddingBottom: 10,
-  },
-  candidatesTitle: {
-    fontSize: 15,
-    fontWeight: "800",
-    color: COLORS.text,
-  },
-  candidatesSub: {
-    fontSize: 11,
-    color: COLORS.textMuted,
-  },
-  badge: {
-    backgroundColor: "#EEF2FF",
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 8,
-  },
-  badgeText: {
-    color: "#4F46E5",
-    fontSize: 10,
-    fontWeight: "800",
-  },
-  candidateItem: {
-    backgroundColor: COLORS.ivory,
-    borderRadius: 14,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    gap: 8,
-  },
-  candTopRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-  },
-  typeToggle: {
-    paddingHorizontal: 10,
-    paddingVertical: 3,
-    borderRadius: 8,
-  },
-  typeExpense: {
-    backgroundColor: COLORS.brandSoft,
-  },
-  typeIncome: {
-    backgroundColor: COLORS.sageSoft,
-  },
-  typeToggleText: {
-    fontSize: 11,
-    fontWeight: "800",
-  },
-  typeExpenseText: {
-    color: COLORS.brand,
-  },
-  typeIncomeText: {
-    color: COLORS.sage,
-  },
-  deleteBtn: {
-    padding: 4,
-  },
-  inputRow: {
-    flexDirection: "row",
-    gap: 8,
-  },
-  label: {
-    fontSize: 10,
-    fontWeight: "700",
-    color: COLORS.textMuted,
-    marginBottom: 3,
-  },
-  input: {
-    backgroundColor: COLORS.surface,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    fontSize: 12,
-    color: COLORS.text,
-  },
-  amountInput: {
-    fontWeight: "700",
-  },
-  addMoreBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-    paddingVertical: 10,
-    borderRadius: 12,
-    backgroundColor: "#EEF2FF",
-  },
-  addMoreText: {
-    color: "#6366F1",
-    fontSize: 12,
-    fontWeight: "700",
-  },
-  confirmBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-    backgroundColor: COLORS.sage,
-    paddingVertical: 14,
-    borderRadius: 14,
-    marginTop: 4,
-  },
-  confirmBtnText: {
-    color: "#FFFFFF",
-    fontSize: 14,
-    fontWeight: "800",
-  },
-});
+const createStyles = (colors: AppThemeColors) =>
+  StyleSheet.create({
+    safeArea: { flex: 1, backgroundColor: colors.ivory },
+    header: {
+      flexDirection: "row",
+      alignItems: "center",
+      paddingHorizontal: 16,
+      paddingVertical: 12,
+      backgroundColor: colors.surface,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.border,
+      gap: 12,
+    },
+    backBtn: { padding: 6, borderRadius: 10, backgroundColor: colors.ivory },
+    headerTitle: { fontSize: 17, fontWeight: "800", color: colors.text },
+    headerSub: { fontSize: 11, color: colors.textMuted },
+    scroll: { padding: 16, gap: 14 },
+    card: {
+      backgroundColor: colors.surface,
+      borderRadius: 20,
+      padding: 16,
+      borderWidth: 1,
+      borderColor: colors.border,
+      alignItems: "center",
+    },
+    sectionTitle: {
+      fontSize: 13,
+      fontWeight: "700",
+      color: colors.text,
+      alignSelf: "flex-start",
+      marginBottom: 10,
+    },
+    langRow: { flexDirection: "row", gap: 8, width: "100%" },
+    langChip: {
+      flex: 1,
+      paddingVertical: 9,
+      borderRadius: 12,
+      backgroundColor: colors.ivory,
+      borderWidth: 1,
+      borderColor: colors.border,
+      alignItems: "center",
+    },
+    langChipActive: { backgroundColor: "#6366F1", borderColor: "#4F46E5" },
+    langChipText: { fontSize: 12, fontWeight: "700", color: colors.textMuted },
+    langChipTextActive: { color: "#FFFFFF" },
+    micCircle: {
+      width: 64,
+      height: 64,
+      borderRadius: 32,
+      backgroundColor: "#6366F1",
+      alignItems: "center",
+      justifyContent: "center",
+      marginVertical: 8,
+      shadowColor: "#6366F1",
+      shadowOpacity: 0.35,
+      shadowOffset: { width: 0, height: 4 },
+      shadowRadius: 8,
+      elevation: 4,
+    },
+    micPrompt: { fontSize: 15, fontWeight: "700", color: colors.text, marginTop: 4 },
+    micHint: {
+      fontSize: 11.5,
+      color: colors.textMuted,
+      textAlign: "center",
+      marginHorizontal: 12,
+      marginTop: 2,
+      marginBottom: 12,
+    },
+    textArea: {
+      width: "100%",
+      backgroundColor: colors.ivory,
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: colors.border,
+      padding: 12,
+      fontSize: 13,
+      color: colors.text,
+      textAlignVertical: "top",
+      minHeight: 70,
+    },
+    exLabel: {
+      fontSize: 11,
+      fontWeight: "600",
+      color: colors.textMuted,
+      alignSelf: "flex-start",
+      marginTop: 10,
+      marginBottom: 6,
+    },
+    exWrap: { flexDirection: "row", flexWrap: "wrap", gap: 6, width: "100%", marginBottom: 12 },
+    exChip: {
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: 8,
+      backgroundColor: colors.ivory,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    exChipText: { fontSize: 11, color: colors.text, fontWeight: "600" },
+    parseBtn: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 8,
+      backgroundColor: "#6366F1",
+      paddingVertical: 13,
+      borderRadius: 14,
+      width: "100%",
+    },
+    parseBtnText: { color: "#FFFFFF", fontSize: 14, fontWeight: "700" },
+    btnDisabled: { opacity: 0.5 },
+    candidatesCard: {
+      backgroundColor: colors.surface,
+      borderRadius: 20,
+      padding: 16,
+      borderWidth: 1,
+      borderColor: colors.border,
+      gap: 12,
+    },
+    candidatesHeader: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      borderBottomWidth: 1,
+      borderBottomColor: colors.border,
+      paddingBottom: 10,
+    },
+    candidatesTitle: { fontSize: 15, fontWeight: "800", color: colors.text },
+    candidatesSub: { fontSize: 11, color: colors.textMuted },
+    badge: { backgroundColor: colors.indigoSoft, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8 },
+    badgeText: { color: colors.indigo, fontSize: 10, fontWeight: "800" },
+    candidateItem: {
+      backgroundColor: colors.ivory,
+      borderRadius: 14,
+      padding: 12,
+      borderWidth: 1,
+      borderColor: colors.border,
+      gap: 8,
+    },
+    candTopRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+    typeToggle: { paddingHorizontal: 10, paddingVertical: 3, borderRadius: 8 },
+    typeExpense: { backgroundColor: colors.brandSoft },
+    typeIncome: { backgroundColor: colors.sageSoft },
+    typeToggleText: { fontSize: 11, fontWeight: "800" },
+    typeExpenseText: { color: colors.brand },
+    typeIncomeText: { color: colors.sage },
+    deleteBtn: { padding: 4 },
+    inputRow: { flexDirection: "row", gap: 8 },
+    label: { fontSize: 10, fontWeight: "700", color: colors.textMuted, marginBottom: 3 },
+    input: {
+      backgroundColor: colors.surface,
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: colors.border,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      fontSize: 12,
+      color: colors.text,
+    },
+    amountInput: { fontWeight: "700" },
+    addMoreBtn: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 6,
+      paddingVertical: 10,
+      borderRadius: 12,
+      backgroundColor: colors.indigoSoft,
+    },
+    addMoreText: { color: colors.indigo, fontSize: 12, fontWeight: "700" },
+    confirmBtn: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 8,
+      backgroundColor: colors.sage,
+      paddingVertical: 14,
+      borderRadius: 14,
+      marginTop: 4,
+    },
+    confirmBtnText: { color: "#FFFFFF", fontSize: 14, fontWeight: "800" },
+  });

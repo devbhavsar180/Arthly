@@ -25,7 +25,9 @@ export interface OtpSendResponse {
   mobile_number: string;
   expires_in_seconds: number;
   cooldown_seconds: number;
+  demo_otp?: string | null;
   dev_otp?: string | null;
+  is_demo_otp?: boolean;
 }
 
 export interface OtpVerifyResponse {

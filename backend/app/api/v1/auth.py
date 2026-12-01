@@ -108,7 +108,7 @@ def verify_mobile_otp(payload: OtpVerifyRequest, db: Session = Depends(get_db)):
     )
     return OtpVerifyResponse(
         verified=True,
-        message="OTP verified successfully.",
+        message="Mobile Number Verified Successfully!",
         mobile_number=record.mobile_number,
         verification_token=token,
     )
@@ -339,6 +339,11 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
 @router.post("/login", response_model=TokenResponse)
 def login(payload: LoginRequest, db: Session = Depends(get_db)):
     raw_ident = (payload.identifier or payload.email or payload.mobile_number or "").strip()
+    if not raw_ident:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Please enter your mobile number or email address.",
+        )
     user = None
 
     if "@" in raw_ident:
@@ -348,27 +353,63 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
             .filter(User.email == raw_ident.lower())
             .first()
         )
-    else:
-        try:
-            norm_mobile = normalize_mobile_number(raw_ident)
-            user = (
-                db.query(User)
-                .options(joinedload(User.settings))
-                .filter(User.mobile_number == norm_mobile)
-                .first()
+        if not user:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Email Address Not Registered",
             )
-        except ValueError:
-            user = None
+        if not user.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Account is disabled.",
+            )
+        if not verify_password(payload.password, user.password_hash):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Incorrect Password",
+            )
+        return _build_token_response(db, user.id)
 
-    if not user or not verify_password(payload.password, user.password_hash):
+    if any(ch.isalpha() for ch in raw_ident):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Please enter a valid mobile number or email address.",
+        )
+
+    try:
+        norm_mobile = normalize_mobile_number(raw_ident)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        )
+
+    user = (
+        db.query(User)
+        .options(joinedload(User.settings))
+        .filter(User.mobile_number == norm_mobile)
+        .first()
+    )
+
+    if not user:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid credentials.",
+            detail="Mobile Number Not Registered",
+        )
+    if not user.mobile_verified:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Mobile number is not verified. Please verify your mobile number before logging in.",
         )
     if not user.is_active:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Account is disabled.",
+            detail="Your account is inactive or blocked.",
+        )
+    if not verify_password(payload.password, user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Incorrect Password",
         )
 
     return _build_token_response(db, user.id)

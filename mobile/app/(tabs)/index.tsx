@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Image,
@@ -19,13 +19,14 @@ import {
 } from "@/components/Charts";
 import { mobileApi } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
-import { useTheme } from "@/lib/theme-context";
-import { COLORS, formatCurrency, formatDisplayDate, MONTH_NAMES } from "@/lib/format";
+import { AppThemeColors, useTheme } from "@/lib/theme-context";
+import { formatCurrency, formatDisplayDate, MONTH_NAMES } from "@/lib/format";
 import { BudgetPeriodSummary, DashboardResponse } from "@/types";
 
 export default function HomeDashboardScreen() {
   const { user, currencySymbol, currencyCode } = useAuth();
-  const { logoSource } = useTheme();
+  const { colors, logoSource } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
   const now = new Date();
   const [month, setMonth] = useState(now.getMonth() + 1);
@@ -76,7 +77,7 @@ export default function HomeDashboardScreen() {
     }
   };
 
-  const firstName = user?.full_name?.split(" ")[0] || "Friend";
+  const firstName = user?.full_name?.split(" ")[0] || "there";
   const warningBudgets = [
     ...(budgets?.overall_budget && budgets.overall_budget.alert_status !== "OK"
       ? [budgets.overall_budget]
@@ -101,6 +102,7 @@ export default function HomeDashboardScreen() {
               setRefreshing(true);
               loadData();
             }}
+            tintColor={colors.brand}
           />
         }
       >
@@ -122,13 +124,13 @@ export default function HomeDashboardScreen() {
               style={styles.iconBtn}
               onPress={() => router.push("/(tabs)/reports")}
             >
-              <Ionicons name="bar-chart-outline" size={20} color={COLORS.text} />
+              <Ionicons name="bar-chart-outline" size={20} color={colors.text} />
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.iconBtn}
               onPress={() => router.push("/notifications")}
             >
-              <Ionicons name="notifications-outline" size={20} color={COLORS.text} />
+              <Ionicons name="notifications-outline" size={20} color={colors.text} />
               {unreadCount > 0 && (
                 <View style={styles.badge}>
                   <Text style={styles.badgeText}>
@@ -143,13 +145,13 @@ export default function HomeDashboardScreen() {
         {/* Month Switcher */}
         <View style={styles.monthBar}>
           <TouchableOpacity onPress={prevMonth} style={styles.monthArrow}>
-            <Ionicons name="chevron-back" size={18} color={COLORS.text} />
+            <Ionicons name="chevron-back" size={18} color={colors.text} />
           </TouchableOpacity>
           <Text style={styles.monthTitle}>
             {MONTH_NAMES[month - 1]} {year}
           </Text>
           <TouchableOpacity onPress={nextMonth} style={styles.monthArrow}>
-            <Ionicons name="chevron-forward" size={18} color={COLORS.text} />
+            <Ionicons name="chevron-forward" size={18} color={colors.text} />
           </TouchableOpacity>
         </View>
 
@@ -178,17 +180,17 @@ export default function HomeDashboardScreen() {
           </View>
         </View>
 
-        {/* Quick Primary Buttons (Expense + Income explicitly visible) */}
+        {/* Quick Primary Buttons */}
         <View style={styles.primaryActions}>
           <TouchableOpacity
-            style={[styles.primaryBtn, { backgroundColor: COLORS.rose }]}
+            style={[styles.primaryBtn, { backgroundColor: colors.rose }]}
             onPress={() => router.push("/add-expense")}
           >
             <Ionicons name="remove-circle-outline" size={18} color="#fff" />
             <Text style={styles.primaryBtnText}>Add Expense</Text>
           </TouchableOpacity>
           <TouchableOpacity
-            style={[styles.primaryBtn, { backgroundColor: COLORS.sage }]}
+            style={[styles.primaryBtn, { backgroundColor: colors.sage }]}
             onPress={() => router.push("/add-income")}
           >
             <Ionicons name="add-circle-outline" size={18} color="#fff" />
@@ -202,21 +204,21 @@ export default function HomeDashboardScreen() {
             style={styles.smartPill}
             onPress={() => router.push("/screenshot-import")}
           >
-            <Ionicons name="scan-outline" size={16} color={COLORS.brand} />
+            <Ionicons name="scan-outline" size={16} color={colors.brand} />
             <Text style={styles.smartPillText}>Scan UPI</Text>
           </TouchableOpacity>
           <TouchableOpacity
             style={styles.smartPill}
             onPress={() => router.push("/voice-entry")}
           >
-            <Ionicons name="mic-outline" size={16} color={COLORS.indigo} />
+            <Ionicons name="mic-outline" size={16} color={colors.indigo} />
             <Text style={styles.smartPillText}>Voice</Text>
           </TouchableOpacity>
           <TouchableOpacity
             style={styles.smartPill}
             onPress={() => router.push("/budgets")}
           >
-            <Ionicons name="speedometer-outline" size={16} color={COLORS.amber} />
+            <Ionicons name="speedometer-outline" size={16} color={colors.amber} />
             <Text style={styles.smartPillText}>Budgets</Text>
           </TouchableOpacity>
         </View>
@@ -227,7 +229,7 @@ export default function HomeDashboardScreen() {
             style={styles.alertBanner}
             onPress={() => router.push("/budgets")}
           >
-            <Ionicons name="warning-outline" size={20} color={COLORS.amber} />
+            <Ionicons name="warning-outline" size={20} color={colors.amber} />
             <View style={{ flex: 1 }}>
               <Text style={styles.alertTitle}>
                 {warningBudgets.length} Budget Alert{warningBudgets.length > 1 ? "s" : ""}
@@ -241,12 +243,12 @@ export default function HomeDashboardScreen() {
                   .join(" · ")}
               </Text>
             </View>
-            <Ionicons name="chevron-forward" size={16} color={COLORS.amber} />
+            <Ionicons name="chevron-forward" size={16} color={colors.amber} />
           </TouchableOpacity>
         )}
 
         {loading && !data ? (
-          <ActivityIndicator style={{ marginVertical: 24 }} color={COLORS.brand} />
+          <ActivityIndicator style={{ marginVertical: 24 }} color={colors.brand} />
         ) : (
           data && (
             <>
@@ -254,19 +256,19 @@ export default function HomeDashboardScreen() {
               <View style={styles.kpiGrid}>
                 <View style={styles.kpiCard}>
                   <Text style={styles.kpiLabel}>Total Income</Text>
-                  <Text style={[styles.kpiVal, { color: COLORS.sage }]}>
+                  <Text style={[styles.kpiVal, { color: colors.sage }]}>
                     {formatCurrency(data.cards.total_income, currencySymbol, currencyCode)}
                   </Text>
                 </View>
                 <View style={styles.kpiCard}>
                   <Text style={styles.kpiLabel}>Total Expenses</Text>
-                  <Text style={[styles.kpiVal, { color: COLORS.rose }]}>
+                  <Text style={[styles.kpiVal, { color: colors.rose }]}>
                     {formatCurrency(data.cards.total_expenses, currencySymbol, currencyCode)}
                   </Text>
                 </View>
                 <View style={styles.kpiCard}>
                   <Text style={styles.kpiLabel}>Total Savings</Text>
-                  <Text style={[styles.kpiVal, { color: COLORS.brand }]}>
+                  <Text style={[styles.kpiVal, { color: colors.brand }]}>
                     {formatCurrency(data.cards.total_savings, currencySymbol, currencyCode)}
                   </Text>
                 </View>
@@ -335,13 +337,13 @@ export default function HomeDashboardScreen() {
                         <View
                           style={[
                             styles.txIcon,
-                            { backgroundColor: `${tx.category_color || COLORS.brand}20` },
+                            { backgroundColor: `${tx.category_color || colors.brand}22` },
                           ]}
                         >
                           <Ionicons
                             name={isIncome ? "arrow-up" : "arrow-down"}
                             size={16}
-                            color={tx.category_color || COLORS.brand}
+                            color={tx.category_color || colors.brand}
                           />
                         </View>
                         <View style={{ flex: 1 }}>
@@ -355,7 +357,7 @@ export default function HomeDashboardScreen() {
                         <Text
                           style={[
                             styles.txAmount,
-                            { color: isIncome ? COLORS.sage : COLORS.text },
+                            { color: isIncome ? colors.sage : colors.text },
                           ]}
                         >
                           {isIncome ? "+" : "-"}
@@ -374,158 +376,161 @@ export default function HomeDashboardScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: COLORS.ivory },
-  scroll: { padding: 16, paddingBottom: 32, gap: 14 },
-  topRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  brandBadge: {
-    fontSize: 10,
-    fontWeight: "800",
-    color: COLORS.brand,
-    letterSpacing: 1.5,
-  },
-  greeting: { fontSize: 22, fontWeight: "800", color: COLORS.text },
-  headerActions: { flexDirection: "row", gap: 8 },
-  iconBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  badge: {
-    position: "absolute",
-    top: -4,
-    right: -4,
-    minWidth: 18,
-    height: 18,
-    borderRadius: 9,
-    backgroundColor: COLORS.rose,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 4,
-  },
-  badgeText: { color: "#fff", fontSize: 10, fontWeight: "800" },
-  monthBar: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    backgroundColor: COLORS.surface,
-    borderRadius: 14,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  monthArrow: { padding: 4 },
-  monthTitle: { fontSize: 14, fontWeight: "700", color: COLORS.text },
-  heroCard: {
-    backgroundColor: COLORS.brandDark,
-    borderRadius: 22,
-    padding: 20,
-  },
-  heroTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  heroLabel: { color: "#BFDBFE", fontSize: 12, fontWeight: "600" },
-  ratePill: {
-    color: "#ECFDF5",
-    backgroundColor: "rgba(16, 185, 129, 0.25)",
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 99,
-    fontSize: 11,
-    fontWeight: "700",
-  },
-  heroValue: { color: "#fff", fontSize: 28, fontWeight: "800", marginTop: 6 },
-  heroSplit: {
-    flexDirection: "row",
-    gap: 12,
-    marginTop: 16,
-    paddingTop: 14,
-    borderTopWidth: 1,
-    borderTopColor: "rgba(255,255,255,0.15)",
-  },
-  heroSubLabel: { color: "#93C5FD", fontSize: 11, fontWeight: "600" },
-  heroIncome: { color: "#6EE7B7", fontSize: 15, fontWeight: "700", marginTop: 2 },
-  heroExpense: { color: "#FDA4AF", fontSize: 15, fontWeight: "700", marginTop: 2 },
-  primaryActions: { flexDirection: "row", gap: 10 },
-  primaryBtn: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-    paddingVertical: 12,
-    borderRadius: 14,
-  },
-  primaryBtnText: { color: "#fff", fontSize: 14, fontWeight: "700" },
-  smartRow: { flexDirection: "row", gap: 8 },
-  smartPill: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 5,
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 12,
-    paddingVertical: 10,
-  },
-  smartPillText: { fontSize: 12, fontWeight: "700", color: COLORS.text },
-  alertBanner: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    backgroundColor: COLORS.amberSoft,
-    borderColor: "#FDE68A",
-    borderWidth: 1,
-    borderRadius: 14,
-    padding: 12,
-  },
-  alertTitle: { fontSize: 13, fontWeight: "700", color: COLORS.text },
-  alertSub: { fontSize: 11, color: COLORS.amber, marginTop: 1 },
-  kpiGrid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
-  kpiCard: {
-    width: "48%",
-    backgroundColor: COLORS.surface,
-    borderRadius: 16,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  kpiLabel: { fontSize: 11, fontWeight: "600", color: COLORS.textMuted },
-  kpiVal: { fontSize: 15, fontWeight: "800", color: COLORS.text, marginTop: 4 },
-  sectionCard: {
-    backgroundColor: COLORS.surface,
-    borderRadius: 18,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    gap: 10,
-  },
-  sectionTitle: { fontSize: 15, fontWeight: "800", color: COLORS.text },
-  rowBetween: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  viewAll: { fontSize: 12, fontWeight: "700", color: COLORS.brand },
-  emptyText: { fontSize: 12, color: COLORS.textMuted, paddingVertical: 10 },
-  txRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    paddingVertical: 8,
-    borderTopWidth: 1,
-    borderTopColor: "#F1F5F9",
-  },
-  txIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: 10,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  txTitle: { fontSize: 13, fontWeight: "700", color: COLORS.text },
-  txMeta: { fontSize: 11, color: COLORS.textMuted, marginTop: 1 },
-  txAmount: { fontSize: 13, fontWeight: "800" },
-});
+const createStyles = (colors: AppThemeColors) =>
+  StyleSheet.create({
+    safe: { flex: 1, backgroundColor: colors.ivory },
+    scroll: { padding: 16, paddingBottom: 32, gap: 14 },
+    topRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+    brandBadge: {
+      fontSize: 10,
+      fontWeight: "800",
+      color: colors.brand,
+      letterSpacing: 1.5,
+    },
+    greeting: { fontSize: 22, fontWeight: "800", color: colors.text },
+    headerActions: { flexDirection: "row", gap: 8 },
+    iconBtn: {
+      width: 40,
+      height: 40,
+      borderRadius: 12,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    badge: {
+      position: "absolute",
+      top: -4,
+      right: -4,
+      minWidth: 18,
+      height: 18,
+      borderRadius: 9,
+      backgroundColor: colors.rose,
+      alignItems: "center",
+      justifyContent: "center",
+      paddingHorizontal: 4,
+    },
+    badgeText: { color: "#fff", fontSize: 10, fontWeight: "800" },
+    monthBar: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      backgroundColor: colors.surface,
+      borderRadius: 14,
+      paddingHorizontal: 10,
+      paddingVertical: 8,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    monthArrow: { padding: 4 },
+    monthTitle: { fontSize: 14, fontWeight: "700", color: colors.text },
+    heroCard: {
+      backgroundColor: colors.heroBg,
+      borderRadius: 22,
+      padding: 20,
+      borderWidth: 1,
+      borderColor: "rgba(255,255,255,0.08)",
+    },
+    heroTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+    heroLabel: { color: "#BFDBFE", fontSize: 12, fontWeight: "600" },
+    ratePill: {
+      color: "#ECFDF5",
+      backgroundColor: "rgba(16, 185, 129, 0.25)",
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+      borderRadius: 99,
+      fontSize: 11,
+      fontWeight: "700",
+    },
+    heroValue: { color: "#fff", fontSize: 28, fontWeight: "800", marginTop: 6 },
+    heroSplit: {
+      flexDirection: "row",
+      gap: 12,
+      marginTop: 16,
+      paddingTop: 14,
+      borderTopWidth: 1,
+      borderTopColor: "rgba(255,255,255,0.15)",
+    },
+    heroSubLabel: { color: "#93C5FD", fontSize: 11, fontWeight: "600" },
+    heroIncome: { color: "#6EE7B7", fontSize: 15, fontWeight: "700", marginTop: 2 },
+    heroExpense: { color: "#FDA4AF", fontSize: 15, fontWeight: "700", marginTop: 2 },
+    primaryActions: { flexDirection: "row", gap: 10 },
+    primaryBtn: {
+      flex: 1,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 6,
+      paddingVertical: 12,
+      borderRadius: 14,
+    },
+    primaryBtnText: { color: "#fff", fontSize: 14, fontWeight: "700" },
+    smartRow: { flexDirection: "row", gap: 8 },
+    smartPill: {
+      flex: 1,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 5,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 12,
+      paddingVertical: 10,
+    },
+    smartPillText: { fontSize: 12, fontWeight: "700", color: colors.text },
+    alertBanner: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 10,
+      backgroundColor: colors.amberSoft,
+      borderColor: colors.amber,
+      borderWidth: 1,
+      borderRadius: 14,
+      padding: 12,
+    },
+    alertTitle: { fontSize: 13, fontWeight: "700", color: colors.text },
+    alertSub: { fontSize: 11, color: colors.amber, marginTop: 1 },
+    kpiGrid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
+    kpiCard: {
+      width: "48%",
+      backgroundColor: colors.surface,
+      borderRadius: 16,
+      padding: 14,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    kpiLabel: { fontSize: 11, fontWeight: "600", color: colors.textMuted },
+    kpiVal: { fontSize: 15, fontWeight: "800", color: colors.text, marginTop: 4 },
+    sectionCard: {
+      backgroundColor: colors.surface,
+      borderRadius: 18,
+      padding: 16,
+      borderWidth: 1,
+      borderColor: colors.border,
+      gap: 10,
+    },
+    sectionTitle: { fontSize: 15, fontWeight: "800", color: colors.text },
+    rowBetween: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+    viewAll: { fontSize: 12, fontWeight: "700", color: colors.brand },
+    emptyText: { fontSize: 12, color: colors.textMuted, paddingVertical: 10 },
+    txRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 10,
+      paddingVertical: 8,
+      borderTopWidth: 1,
+      borderTopColor: colors.divider,
+    },
+    txIcon: {
+      width: 34,
+      height: 34,
+      borderRadius: 10,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    txTitle: { fontSize: 13, fontWeight: "700", color: colors.text },
+    txMeta: { fontSize: 11, color: colors.textMuted, marginTop: 1 },
+    txAmount: { fontSize: 13, fontWeight: "800" },
+  });

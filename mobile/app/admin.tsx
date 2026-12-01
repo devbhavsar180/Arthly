@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -14,8 +14,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { ApiError, mobileApi } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
-import { useTheme } from "@/lib/theme-context";
-import { COLORS } from "@/lib/format";
+import { AppThemeColors, useTheme } from "@/lib/theme-context";
 import {
   AdminBudgetRecordOut,
   AdminDashboardStats,
@@ -28,6 +27,7 @@ import {
 export default function MobileAdminScreen() {
   const { user } = useAuth();
   const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
   const [tab, setTab] = useState<"overview" | "users" | "records" | "categories" | "broadcast">("overview");
   const [stats, setStats] = useState<AdminDashboardStats | null>(null);
@@ -116,12 +116,12 @@ export default function MobileAdminScreen() {
           <>
             {tab === "overview" && stats && (
               <View style={styles.grid}>
-                <Tile label="Total Users" value={stats.total_users} colors={colors} />
-                <Tile label="Active Users" value={stats.active_users} colors={colors} />
-                <Tile label="Inactive Users" value={stats.inactive_users ?? 0} colors={colors} />
-                <Tile label="Transactions" value={stats.total_transactions_count} colors={colors} />
-                <Tile label="Categories" value={stats.total_categories_count ?? 0} colors={colors} />
-                <Tile label="Bank Accounts" value={stats.total_bank_accounts_count ?? 0} colors={colors} />
+                <Tile label="Total Users" value={stats.total_users} colors={colors} styles={styles} />
+                <Tile label="Active Users" value={stats.active_users} colors={colors} styles={styles} />
+                <Tile label="Inactive Users" value={stats.inactive_users ?? 0} colors={colors} styles={styles} />
+                <Tile label="Transactions" value={stats.total_transactions_count} colors={colors} styles={styles} />
+                <Tile label="Categories" value={stats.total_categories_count ?? 0} colors={colors} styles={styles} />
+                <Tile label="Bank Accounts" value={stats.total_bank_accounts_count ?? 0} colors={colors} styles={styles} />
 
                 <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
                   <Text style={[styles.cardTitle, { color: colors.text }]}>Feature Flags</Text>
@@ -375,7 +375,7 @@ export default function MobileAdminScreen() {
   );
 }
 
-function Tile({ label, value, colors }: { label: string; value: any; colors: any }) {
+function Tile({ label, value, colors, styles }: { label: string; value: any; colors: AppThemeColors; styles: ReturnType<typeof createStyles> }) {
   return (
     <View style={[styles.tile, { backgroundColor: colors.surface, borderColor: colors.border }]}>
       <Text style={[styles.tileLabel, { color: colors.textMuted }]}>{label}</Text>
@@ -384,85 +384,86 @@ function Tile({ label, value, colors }: { label: string; value: any; colors: any
   );
 }
 
-const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: COLORS.ivory },
-  scroll: { padding: 16, paddingBottom: 36, gap: 14 },
-  headerRow: { flexDirection: "row", alignItems: "center", gap: 12 },
-  backBtn: { padding: 6 },
-  title: { fontSize: 18, fontWeight: "800", color: COLORS.text },
-  sub: { fontSize: 11, color: COLORS.textMuted, marginTop: 2 },
-  tabRow: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
-  tabPill: {
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 99,
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  tabPillActive: { backgroundColor: COLORS.brand, borderColor: COLORS.brand },
-  tabText: { fontSize: 10, fontWeight: "700", color: COLORS.textMuted },
-  tabTextActive: { color: "#fff" },
-  grid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
-  tile: {
-    width: "48%",
-    backgroundColor: COLORS.surface,
-    padding: 14,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  tileLabel: { fontSize: 11, fontWeight: "700", color: COLORS.textMuted, textTransform: "uppercase" },
-  tileValue: { fontSize: 20, fontWeight: "800", color: COLORS.text, marginTop: 4 },
-  card: {
-    width: "100%",
-    backgroundColor: COLORS.surface,
-    borderRadius: 18,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    gap: 12,
-  },
-  cardTitle: { fontSize: 14, fontWeight: "800", color: COLORS.text },
-  input: {
-    backgroundColor: COLORS.ivory,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    fontSize: 13,
-  },
-  userRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingVertical: 8,
-    borderTopWidth: 1,
-    borderTopColor: "#F1F5F9",
-  },
-  recordRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingVertical: 8,
-    borderTopWidth: 1,
-    borderTopColor: "#F1F5F9",
-  },
-  uName: { fontSize: 13, fontWeight: "700", color: COLORS.text },
-  uSub: { fontSize: 11, color: COLORS.textMuted, marginTop: 2 },
-  statusBtn: { paddingHorizontal: 8, paddingVertical: 5, borderRadius: 8 },
-  actionIconBtn: { padding: 6, borderRadius: 8 },
-  rowBetween: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  cfgKey: { fontSize: 12, fontWeight: "600", color: COLORS.text },
-  toggleBtn: { backgroundColor: COLORS.ivory, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 6 },
-  toggleText: { fontSize: 11, fontWeight: "700", color: COLORS.brand },
-  primaryBtn: { backgroundColor: COLORS.brand, borderRadius: 12, paddingVertical: 12, alignItems: "center" },
-  primaryBtnText: { color: "#fff", fontWeight: "700", fontSize: 13 },
-  primarySmall: { backgroundColor: COLORS.brand, borderRadius: 12, paddingHorizontal: 14, justifyContent: "center" },
-  primarySmallText: { color: "#fff", fontWeight: "700", fontSize: 12 },
-  deniedBox: { flex: 1, alignItems: "center", justifyContent: "center", gap: 10, padding: 24 },
-  deniedTitle: { fontSize: 16, fontWeight: "800", color: COLORS.text },
-  backHomeBtn: { backgroundColor: COLORS.brand, paddingHorizontal: 16, paddingVertical: 8, borderRadius: 10 },
-  backHomeText: { color: "#fff", fontWeight: "700", fontSize: 12 },
-});
+const createStyles = (colors: AppThemeColors) =>
+  StyleSheet.create({
+    safe: { flex: 1, backgroundColor: colors.ivory },
+    scroll: { padding: 16, paddingBottom: 36, gap: 14 },
+    headerRow: { flexDirection: "row", alignItems: "center", gap: 12 },
+    backBtn: { padding: 6 },
+    title: { fontSize: 18, fontWeight: "800", color: colors.text },
+    sub: { fontSize: 11, color: colors.textMuted, marginTop: 2 },
+    tabRow: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+    tabPill: {
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+      borderRadius: 99,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    tabPillActive: { backgroundColor: colors.brand, borderColor: colors.brand },
+    tabText: { fontSize: 10, fontWeight: "700", color: colors.textMuted },
+    tabTextActive: { color: "#fff" },
+    grid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
+    tile: {
+      width: "48%",
+      backgroundColor: colors.surface,
+      padding: 14,
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    tileLabel: { fontSize: 11, fontWeight: "700", color: colors.textMuted, textTransform: "uppercase" },
+    tileValue: { fontSize: 20, fontWeight: "800", color: colors.text, marginTop: 4 },
+    card: {
+      width: "100%",
+      backgroundColor: colors.surface,
+      borderRadius: 18,
+      padding: 16,
+      borderWidth: 1,
+      borderColor: colors.border,
+      gap: 12,
+    },
+    cardTitle: { fontSize: 14, fontWeight: "800", color: colors.text },
+    input: {
+      backgroundColor: colors.ivory,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 12,
+      paddingHorizontal: 12,
+      paddingVertical: 9,
+      fontSize: 13,
+    },
+    userRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      paddingVertical: 8,
+      borderTopWidth: 1,
+      borderTopColor: colors.divider,
+    },
+    recordRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      paddingVertical: 8,
+      borderTopWidth: 1,
+      borderTopColor: colors.divider,
+    },
+    uName: { fontSize: 13, fontWeight: "700", color: colors.text },
+    uSub: { fontSize: 11, color: colors.textMuted, marginTop: 2 },
+    statusBtn: { paddingHorizontal: 8, paddingVertical: 5, borderRadius: 8 },
+    actionIconBtn: { padding: 6, borderRadius: 8 },
+    rowBetween: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+    cfgKey: { fontSize: 12, fontWeight: "600", color: colors.text },
+    toggleBtn: { backgroundColor: colors.ivory, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 6 },
+    toggleText: { fontSize: 11, fontWeight: "700", color: colors.brand },
+    primaryBtn: { backgroundColor: colors.brand, borderRadius: 12, paddingVertical: 12, alignItems: "center" },
+    primaryBtnText: { color: "#fff", fontWeight: "700", fontSize: 13 },
+    primarySmall: { backgroundColor: colors.brand, borderRadius: 12, paddingHorizontal: 14, justifyContent: "center" },
+    primarySmallText: { color: "#fff", fontWeight: "700", fontSize: 12 },
+    deniedBox: { flex: 1, alignItems: "center", justifyContent: "center", gap: 10, padding: 24 },
+    deniedTitle: { fontSize: 16, fontWeight: "800", color: colors.text },
+    backHomeBtn: { backgroundColor: colors.brand, paddingHorizontal: 16, paddingVertical: 8, borderRadius: 10 },
+    backHomeText: { color: "#fff", fontWeight: "700", fontSize: 12 },
+  });

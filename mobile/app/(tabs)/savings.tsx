@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -16,13 +16,16 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { ApiError, mobileApi } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
-import { COLORS, formatCompact, formatCurrency, formatDisplayDate, getTodayIso } from "@/lib/format";
+import { AppThemeColors, useTheme } from "@/lib/theme-context";
+import { formatCompact, formatCurrency, formatDisplayDate, getTodayIso } from "@/lib/format";
 import { SavingsDashboardResponse, SavingsGoal } from "@/types";
 
 const GOAL_COLORS = ["#2563EB", "#10B981", "#7C3AED", "#D97706", "#E11D48"];
 
 export default function SavingsScreen() {
   const { currencySymbol, currencyCode } = useAuth();
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
   const now = new Date();
   const [data, setData] = useState<SavingsDashboardResponse | null>(null);
@@ -158,13 +161,13 @@ export default function SavingsScreen() {
             <Text style={styles.sub}>Track net savings rate and target milestones</Text>
           </View>
           <TouchableOpacity style={styles.budgetLinkBtn} onPress={() => router.push("/budgets")}>
-            <Ionicons name="speedometer-outline" size={16} color={COLORS.brand} />
+            <Ionicons name="speedometer-outline" size={16} color={colors.brand} />
             <Text style={styles.budgetLinkText}>Budgets</Text>
           </TouchableOpacity>
         </View>
 
         {loading && !data ? (
-          <ActivityIndicator style={{ marginTop: 32 }} color={COLORS.brand} />
+          <ActivityIndicator style={{ marginTop: 32 }} color={colors.brand} />
         ) : (
           data && (
             <>
@@ -180,15 +183,15 @@ export default function SavingsScreen() {
                           style={[
                             styles.rateChip,
                             {
-                              color: pos ? COLORS.sage : COLORS.rose,
-                              backgroundColor: pos ? COLORS.sageSoft : COLORS.roseSoft,
+                              color: pos ? colors.sage : colors.rose,
+                              backgroundColor: pos ? colors.sageSoft : colors.roseSoft,
                             },
                           ]}
                         >
                           {p.savings_rate.toFixed(0)}%
                         </Text>
                       </View>
-                      <Text style={[styles.periodAmt, !pos && { color: COLORS.rose }]}>
+                      <Text style={[styles.periodAmt, !pos && { color: colors.rose }]}>
                         {formatCompact(p.savings, currencySymbol)}
                       </Text>
                       <Text style={styles.periodMeta}>
@@ -223,7 +226,7 @@ export default function SavingsScreen() {
 
               {data.goals.length === 0 ? (
                 <View style={styles.emptyCard}>
-                  <Ionicons name="flag-outline" size={32} color={COLORS.brand} />
+                  <Ionicons name="flag-outline" size={32} color={colors.brand} />
                   <Text style={styles.emptyTitle}>No savings goals yet</Text>
                   <Text style={styles.emptyDesc}>
                     Set your first financial target to receive smart pace tracking and milestone
@@ -249,10 +252,10 @@ export default function SavingsScreen() {
                           {
                             backgroundColor:
                               g.status === "COMPLETED"
-                                ? COLORS.sageSoft
+                                ? colors.sageSoft
                                 : g.pace_status === "BEHIND_SCHEDULE"
-                                ? COLORS.amberSoft
-                                : COLORS.brandSoft,
+                                ? colors.amberSoft
+                                : colors.brandSoft,
                           },
                         ]}
                       >
@@ -262,10 +265,10 @@ export default function SavingsScreen() {
                             {
                               color:
                                 g.status === "COMPLETED"
-                                  ? COLORS.sage
+                                  ? colors.sage
                                   : g.pace_status === "BEHIND_SCHEDULE"
-                                  ? COLORS.amber
-                                  : COLORS.brand,
+                                  ? colors.amber
+                                  : colors.brand,
                             },
                           ]}
                         >
@@ -280,7 +283,7 @@ export default function SavingsScreen() {
                           styles.progressFill,
                           {
                             width: `${Math.min(100, g.completion_percentage)}%`,
-                            backgroundColor: g.color || COLORS.brand,
+                            backgroundColor: g.color || colors.brand,
                           },
                         ]}
                       />
@@ -314,7 +317,7 @@ export default function SavingsScreen() {
                         style={styles.delBtn}
                         onPress={() => handleDeleteGoal(g)}
                       >
-                        <Ionicons name="trash-outline" size={16} color={COLORS.rose} />
+                        <Ionicons name="trash-outline" size={16} color={colors.rose} />
                       </TouchableOpacity>
                     </View>
                   </View>
@@ -333,12 +336,14 @@ export default function SavingsScreen() {
             <TextInput
               style={styles.input}
               placeholder="Goal Name (e.g. Emergency Fund)"
+              placeholderTextColor={colors.textLight}
               value={name}
               onChangeText={setName}
             />
             <TextInput
               style={styles.input}
               placeholder={`Target Amount (${currencySymbol})`}
+              placeholderTextColor={colors.textLight}
               keyboardType="numeric"
               value={targetAmt}
               onChangeText={setTargetAmt}
@@ -346,6 +351,7 @@ export default function SavingsScreen() {
             <TextInput
               style={styles.input}
               placeholder={`Initial Saved (${currencySymbol}) - Optional`}
+              placeholderTextColor={colors.textLight}
               keyboardType="numeric"
               value={initialAmt}
               onChangeText={setInitialAmt}
@@ -353,6 +359,7 @@ export default function SavingsScreen() {
             <TextInput
               style={styles.input}
               placeholder="Target Date (YYYY-MM-DD)"
+              placeholderTextColor={colors.textLight}
               value={targetDate}
               onChangeText={setTargetDate}
             />
@@ -398,6 +405,7 @@ export default function SavingsScreen() {
             <TextInput
               style={styles.input}
               placeholder={`Amount (${currencySymbol})`}
+              placeholderTextColor={colors.textLight}
               keyboardType="numeric"
               value={contribAmt}
               onChangeText={setContribAmt}
@@ -405,6 +413,7 @@ export default function SavingsScreen() {
             <TextInput
               style={styles.input}
               placeholder="Note (Optional)"
+              placeholderTextColor={colors.textLight}
               value={contribNotes}
               onChangeText={setContribNotes}
             />
@@ -432,140 +441,143 @@ export default function SavingsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: COLORS.ivory },
-  scroll: { padding: 16, paddingBottom: 32, gap: 14 },
-  headerRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  title: { fontSize: 22, fontWeight: "800", color: COLORS.text },
-  sub: { fontSize: 12, color: COLORS.textMuted, marginTop: 2 },
-  budgetLinkBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 12,
-    backgroundColor: COLORS.brandSoft,
-  },
-  budgetLinkText: { fontSize: 12, fontWeight: "700", color: COLORS.brand },
-  periodGrid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
-  periodCard: {
-    width: "48%",
-    backgroundColor: COLORS.surface,
-    borderRadius: 16,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  periodTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  periodLabel: { fontSize: 11, fontWeight: "700", color: COLORS.textMuted },
-  rateChip: { fontSize: 10, fontWeight: "800", paddingHorizontal: 7, paddingVertical: 2, borderRadius: 99 },
-  periodAmt: { fontSize: 20, fontWeight: "800", color: COLORS.text, marginTop: 6 },
-  periodMeta: { fontSize: 11, color: COLORS.textMuted, marginTop: 4 },
-  goalsHeader: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginTop: 4,
-  },
-  sectionTitle: { fontSize: 16, fontWeight: "800", color: COLORS.text },
-  addBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    backgroundColor: COLORS.brand,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    borderRadius: 12,
-  },
-  addBtnText: { color: "#fff", fontSize: 12, fontWeight: "700" },
-  emptyCard: {
-    backgroundColor: COLORS.surface,
-    borderRadius: 18,
-    padding: 24,
-    alignItems: "center",
-    gap: 8,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  emptyTitle: { fontSize: 15, fontWeight: "700", color: COLORS.text },
-  emptyDesc: { fontSize: 12, color: COLORS.textMuted, textAlign: "center" },
-  goalCard: {
-    backgroundColor: COLORS.surface,
-    borderRadius: 18,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    gap: 10,
-  },
-  goalTop: { flexDirection: "row", justifyContent: "space-between", gap: 8 },
-  goalName: { fontSize: 15, fontWeight: "800", color: COLORS.text },
-  goalDate: { fontSize: 11, color: COLORS.textMuted, marginTop: 2 },
-  statusPill: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 99, alignSelf: "flex-start" },
-  statusText: { fontSize: 10, fontWeight: "800" },
-  progressTrack: { height: 9, backgroundColor: "#E2E8F0", borderRadius: 99, overflow: "hidden" },
-  progressFill: { height: "100%", borderRadius: 99 },
-  goalAmounts: { flexDirection: "row", justifyContent: "space-between" },
-  goalSaved: { fontSize: 12, fontWeight: "700", color: COLORS.text },
-  goalPct: { fontSize: 12, fontWeight: "800", color: COLORS.brand },
-  suggestion: {
-    fontSize: 11,
-    color: COLORS.textMuted,
-    backgroundColor: COLORS.ivory,
-    padding: 9,
-    borderRadius: 10,
-  },
-  goalActions: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  contribBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    backgroundColor: COLORS.sage,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 10,
-  },
-  contribText: { color: "#fff", fontSize: 12, fontWeight: "700" },
-  delBtn: { padding: 8 },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: "rgba(15, 23, 42, 0.5)",
-    justifyContent: "center",
-    padding: 20,
-  },
-  modalCard: {
-    backgroundColor: COLORS.surface,
-    borderRadius: 20,
-    padding: 20,
-    gap: 12,
-  },
-  modalTitle: { fontSize: 17, fontWeight: "800", color: COLORS.text },
-  input: {
-    backgroundColor: COLORS.ivory,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 14,
-    color: COLORS.text,
-  },
-  colorRow: { flexDirection: "row", gap: 10 },
-  colorDot: { width: 28, height: 28, borderRadius: 14 },
-  colorDotActive: { borderWidth: 3, borderColor: COLORS.text },
-  modalBtns: { flexDirection: "row", justifyContent: "flex-end", gap: 10, marginTop: 6 },
-  cancelModalBtn: {
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 12,
-    backgroundColor: "#F1F5F9",
-  },
-  cancelModalText: { fontSize: 13, fontWeight: "700", color: COLORS.textMuted },
-  saveModalBtn: {
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 12,
-    backgroundColor: COLORS.brand,
-  },
-  saveModalText: { fontSize: 13, fontWeight: "700", color: "#fff" },
-});
+const createStyles = (colors: AppThemeColors) =>
+  StyleSheet.create({
+    safe: { flex: 1, backgroundColor: colors.ivory },
+    scroll: { padding: 16, paddingBottom: 32, gap: 14 },
+    headerRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+    title: { fontSize: 22, fontWeight: "800", color: colors.text },
+    sub: { fontSize: 12, color: colors.textMuted, marginTop: 2 },
+    budgetLinkBtn: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 5,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      borderRadius: 12,
+      backgroundColor: colors.brandSoft,
+    },
+    budgetLinkText: { fontSize: 12, fontWeight: "700", color: colors.brand },
+    periodGrid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
+    periodCard: {
+      width: "48%",
+      backgroundColor: colors.surface,
+      borderRadius: 16,
+      padding: 14,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    periodTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+    periodLabel: { fontSize: 11, fontWeight: "700", color: colors.textMuted },
+    rateChip: { fontSize: 10, fontWeight: "800", paddingHorizontal: 7, paddingVertical: 2, borderRadius: 99 },
+    periodAmt: { fontSize: 20, fontWeight: "800", color: colors.text, marginTop: 6 },
+    periodMeta: { fontSize: 11, color: colors.textMuted, marginTop: 4 },
+    goalsHeader: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      alignItems: "center",
+      marginTop: 4,
+    },
+    sectionTitle: { fontSize: 16, fontWeight: "800", color: colors.text },
+    addBtn: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 4,
+      backgroundColor: colors.brand,
+      paddingHorizontal: 12,
+      paddingVertical: 9,
+      borderRadius: 12,
+    },
+    addBtnText: { color: "#fff", fontSize: 12, fontWeight: "700" },
+    emptyCard: {
+      backgroundColor: colors.surface,
+      borderRadius: 18,
+      padding: 24,
+      alignItems: "center",
+      gap: 8,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    emptyTitle: { fontSize: 15, fontWeight: "700", color: colors.text },
+    emptyDesc: { fontSize: 12, color: colors.textMuted, textAlign: "center" },
+    goalCard: {
+      backgroundColor: colors.surface,
+      borderRadius: 18,
+      padding: 16,
+      borderWidth: 1,
+      borderColor: colors.border,
+      gap: 10,
+    },
+    goalTop: { flexDirection: "row", justifyContent: "space-between", gap: 8 },
+    goalName: { fontSize: 15, fontWeight: "800", color: colors.text },
+    goalDate: { fontSize: 11, color: colors.textMuted, marginTop: 2 },
+    statusPill: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 99, alignSelf: "flex-start" },
+    statusText: { fontSize: 10, fontWeight: "800" },
+    progressTrack: { height: 9, backgroundColor: colors.surfaceAlt, borderRadius: 99, overflow: "hidden" },
+    progressFill: { height: "100%", borderRadius: 99 },
+    goalAmounts: { flexDirection: "row", justifyContent: "space-between" },
+    goalSaved: { fontSize: 12, fontWeight: "700", color: colors.text },
+    goalPct: { fontSize: 12, fontWeight: "800", color: colors.brand },
+    suggestion: {
+      fontSize: 11,
+      color: colors.textMuted,
+      backgroundColor: colors.ivory,
+      padding: 9,
+      borderRadius: 10,
+    },
+    goalActions: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+    contribBtn: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 6,
+      backgroundColor: colors.sage,
+      paddingHorizontal: 14,
+      paddingVertical: 8,
+      borderRadius: 10,
+    },
+    contribText: { color: "#fff", fontSize: 12, fontWeight: "700" },
+    delBtn: { padding: 8 },
+    modalOverlay: {
+      flex: 1,
+      backgroundColor: "rgba(2, 6, 23, 0.65)",
+      justifyContent: "center",
+      padding: 20,
+    },
+    modalCard: {
+      backgroundColor: colors.surface,
+      borderRadius: 20,
+      padding: 20,
+      gap: 12,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    modalTitle: { fontSize: 17, fontWeight: "800", color: colors.text },
+    input: {
+      backgroundColor: colors.ivory,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 12,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      fontSize: 14,
+      color: colors.text,
+    },
+    colorRow: { flexDirection: "row", gap: 10 },
+    colorDot: { width: 28, height: 28, borderRadius: 14 },
+    colorDotActive: { borderWidth: 3, borderColor: colors.text },
+    modalBtns: { flexDirection: "row", justifyContent: "flex-end", gap: 10, marginTop: 6 },
+    cancelModalBtn: {
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+      borderRadius: 12,
+      backgroundColor: colors.surfaceAlt,
+    },
+    cancelModalText: { fontSize: 13, fontWeight: "700", color: colors.textMuted },
+    saveModalBtn: {
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+      borderRadius: 12,
+      backgroundColor: colors.brand,
+    },
+    saveModalText: { fontSize: 13, fontWeight: "700", color: "#fff" },
+  });

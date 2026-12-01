@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Alert,
   ScrollView,
@@ -13,8 +13,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { ApiError, getApiBaseUrl, mobileApi, setApiBaseUrl } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
-import { useTheme } from "@/lib/theme-context";
-import { COLORS } from "@/lib/format";
+import { AppThemeColors, useTheme } from "@/lib/theme-context";
 import { Category } from "@/types";
 
 const CURRENCIES = [
@@ -33,7 +32,8 @@ const VOICE_LANGUAGES: { code: "gu" | "en" | "hi" | "auto"; label: string }[] = 
 
 export default function ProfileScreen() {
   const { user, logout, refreshUser } = useAuth();
-  const { theme, setTheme } = useTheme();
+  const { theme, setTheme, colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
 
   const [fullName, setFullName] = useState(user?.full_name || "");
@@ -45,7 +45,7 @@ export default function ProfileScreen() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [newCatName, setNewCatName] = useState("");
 
-  // Mobile OTP Verification state
+  // Mobile OTP Verification state (4-digit Local/Demo OTP)
   const [mobileNum, setMobileNum] = useState(user?.mobile_number || "");
   const [otp, setOtp] = useState("");
   const [otpSent, setOtpSent] = useState(false);
@@ -53,7 +53,7 @@ export default function ProfileScreen() {
   const [cooldown, setCooldown] = useState(0);
 
   useEffect(() => {
-    getApiBaseUrl().then(setServerUrl).catch(() => { });
+    getApiBaseUrl().then(setServerUrl).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -64,7 +64,7 @@ export default function ProfileScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      mobileApi.listCategories().then(setCategories).catch(() => { });
+      mobileApi.listCategories().then(setCategories).catch(() => {});
     }, [])
   );
 
@@ -89,22 +89,26 @@ export default function ProfileScreen() {
         purpose: "VERIFY_MOBILE",
       });
       setOtpSent(true);
-      setCooldown(res.cooldown_seconds || 60);
-      setDevOtp(res.dev_otp || null);
-      Alert.alert("OTP Sent", `Verification code sent to ${res.mobile_number}.`);
+      setCooldown(res.cooldown_seconds || 15);
+      setDevOtp(res.demo_otp || res.dev_otp || null);
+      Alert.alert("Local OTP Ready", `4-digit Local/Demo OTP generated for ${res.mobile_number}.`);
     } catch (err) {
-      Alert.alert("Error", err instanceof ApiError ? err.message : "Could not send OTP.");
+      Alert.alert("Error", err instanceof ApiError ? err.message : "Could not generate OTP.");
     }
   };
 
   const handleVerifyMobile = async () => {
+    if (otp.trim().length !== 4) {
+      Alert.alert("Invalid OTP", "Enter the 4-digit OTP code.");
+      return;
+    }
     try {
       await mobileApi.verifyMobile({ mobile_number: mobileNum.trim(), otp: otp.trim() });
       await refreshUser();
       setOtpSent(false);
       setOtp("");
       setDevOtp(null);
-      Alert.alert("Verified", "Mobile number verified successfully.");
+      Alert.alert("Verified", "Mobile Number Verified Successfully!");
     } catch (err) {
       Alert.alert("Invalid OTP", err instanceof ApiError ? err.message : "Verification failed.");
     }
@@ -140,6 +144,32 @@ export default function ProfileScreen() {
           </View>
         </View>
 
+        {/* Theme Appearance (Dark Theme Default) */}
+        <View style={styles.card}>
+          <Text style={styles.cardTitle}>Theme & Appearance</Text>
+          <Text style={styles.subMuted}>
+            Switch between Dark Theme (default) and Light Theme with themed logo.
+          </Text>
+          <View style={styles.chipRow}>
+            <TouchableOpacity
+              style={[styles.chip, theme === "dark" && styles.chipActive]}
+              onPress={() => setTheme("dark")}
+            >
+              <Text style={[styles.chipText, theme === "dark" && styles.chipTextActive]}>
+                Dark Theme
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.chip, theme === "light" && styles.chipActive]}
+              onPress={() => setTheme("light")}
+            >
+              <Text style={[styles.chipText, theme === "light" && styles.chipTextActive]}>
+                Light Theme
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+
         {/* Arthly Shortcuts */}
         <View style={styles.card}>
           <Text style={styles.cardTitle}>Arthly Features</Text>
@@ -147,45 +177,58 @@ export default function ProfileScreen() {
             icon="speedometer-outline"
             label="Monthly Budgets & Limits"
             onPress={() => router.push("/budgets")}
+            colors={colors}
+            styles={styles}
           />
           <ShortcutRow
             icon="notifications-outline"
             label="Notifications & Smart Alerts"
             onPress={() => router.push("/notifications")}
+            colors={colors}
+            styles={styles}
           />
           <ShortcutRow
             icon="scan-outline"
             label="Scan Payment Screenshot"
             onPress={() => router.push("/screenshot-import")}
+            colors={colors}
+            styles={styles}
           />
           <ShortcutRow
             icon="bar-chart-outline"
             label="Analytics & PDF/Excel Reports"
             onPress={() => router.push("/(tabs)/reports")}
+            colors={colors}
+            styles={styles}
           />
           <ShortcutRow
             icon="checkmark-done-outline"
             label="Bank Statement Verification"
             onPress={() => router.push("/reconciliation")}
+            colors={colors}
+            styles={styles}
           />
           {user?.role === "ADMIN" && (
             <ShortcutRow
               icon="shield-checkmark-outline"
               label="Admin Control Panel"
               onPress={() => router.push("/admin")}
+              colors={colors}
+              styles={styles}
             />
           )}
         </View>
 
         {/* Mobile OTP Verification Card */}
         <View style={styles.card}>
-          <Text style={styles.cardTitle}>Mobile Number & OTP Verification</Text>
+          <Text style={styles.cardTitle}>Mobile Number & OTP Security</Text>
           <TextInput
             style={styles.input}
             value={mobileNum}
             onChangeText={setMobileNum}
             keyboardType="phone-pad"
             placeholder="+91 9876543210"
+            placeholderTextColor={colors.textLight}
           />
           <TouchableOpacity
             style={styles.secondaryBtn}
@@ -193,49 +236,29 @@ export default function ProfileScreen() {
             onPress={handleSendVerifyOtp}
           >
             <Text style={styles.secondaryBtnText}>
-              {cooldown > 0 ? `Resend OTP in ${cooldown}s` : "Send Verification OTP"}
+              {cooldown > 0 ? `Resend OTP in ${cooldown}s` : "Get Verification OTP"}
             </Text>
           </TouchableOpacity>
 
           {otpSent && (
             <>
+              {devOtp ? (
+                <Text style={styles.devOtp}>Local/Demo OTP (no SMS sent): {devOtp}</Text>
+              ) : null}
               <TextInput
                 style={styles.input}
                 value={otp}
-                onChangeText={setOtp}
+                onChangeText={(t) => setOtp(t.replace(/\D/g, "").slice(0, 4))}
                 keyboardType="number-pad"
-                maxLength={6}
-                placeholder="Enter 6-digit OTP"
+                maxLength={4}
+                placeholder="Enter 4-digit OTP"
+                placeholderTextColor={colors.textLight}
               />
-              {devOtp ? <Text style={styles.devOtp}>Dev OTP: {devOtp}</Text> : null}
               <TouchableOpacity style={styles.primaryBtn} onPress={handleVerifyMobile}>
                 <Text style={styles.primaryBtnText}>Verify Mobile Number</Text>
               </TouchableOpacity>
             </>
           )}
-        </View>
-
-        {/* Theme Appearance */}
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>Theme & Appearance</Text>
-          <View style={styles.chipRow}>
-            <TouchableOpacity
-              style={[styles.chip, theme === "light" && styles.chipActive]}
-              onPress={() => setTheme("light")}
-            >
-              <Text style={[styles.chipText, theme === "light" && styles.chipTextActive]}>
-                ☀️ Light Theme
-              </Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.chip, theme === "dark" && styles.chipActive]}
-              onPress={() => setTheme("dark")}
-            >
-              <Text style={[styles.chipText, theme === "dark" && styles.chipTextActive]}>
-                🌙 Dark Theme
-              </Text>
-            </TouchableOpacity>
-          </View>
         </View>
 
         {/* Voice Language */}
@@ -290,12 +313,18 @@ export default function ProfileScreen() {
         {/* Profile Edit */}
         <View style={styles.card}>
           <Text style={styles.cardTitle}>Account Details</Text>
-          <TextInput style={styles.input} value={fullName} onChangeText={setFullName} />
+          <TextInput
+            style={styles.input}
+            value={fullName}
+            onChangeText={setFullName}
+            placeholderTextColor={colors.textLight}
+          />
           <TextInput
             style={styles.input}
             value={email}
             onChangeText={setEmail}
             autoCapitalize="none"
+            placeholderTextColor={colors.textLight}
           />
           <TouchableOpacity style={styles.primaryBtn} onPress={handleSaveProfile}>
             <Text style={styles.primaryBtnText}>Save Profile</Text>
@@ -309,6 +338,7 @@ export default function ProfileScreen() {
             <TextInput
               style={[styles.input, { flex: 1 }]}
               placeholder="e.g. Fuel, Subscriptions"
+              placeholderTextColor={colors.textLight}
               value={newCatName}
               onChangeText={setNewCatName}
             />
@@ -340,6 +370,7 @@ export default function ProfileScreen() {
             value={serverUrl}
             onChangeText={setServerUrl}
             autoCapitalize="none"
+            placeholderTextColor={colors.textLight}
           />
           <TouchableOpacity
             style={styles.secondaryBtn}
@@ -353,7 +384,7 @@ export default function ProfileScreen() {
           </TouchableOpacity>
 
           <TouchableOpacity
-            style={[styles.primaryBtn, { backgroundColor: COLORS.sage }]}
+            style={[styles.primaryBtn, { backgroundColor: colors.sage }]}
             onPress={exportBackup}
           >
             <Text style={styles.primaryBtnText}>Export JSON Backup</Text>
@@ -361,7 +392,7 @@ export default function ProfileScreen() {
         </View>
 
         <TouchableOpacity style={styles.logoutBtn} onPress={logout}>
-          <Ionicons name="log-out-outline" size={18} color={COLORS.rose} />
+          <Ionicons name="log-out-outline" size={18} color={colors.rose} />
           <Text style={styles.logoutText}>Sign Out</Text>
         </TouchableOpacity>
       </ScrollView>
@@ -373,124 +404,130 @@ function ShortcutRow({
   icon,
   label,
   onPress,
+  colors,
+  styles,
 }: {
   icon: any;
   label: string;
   onPress: () => void;
+  colors: AppThemeColors;
+  styles: any;
 }) {
   return (
     <TouchableOpacity style={styles.shortcutRow} onPress={onPress}>
       <View style={styles.shortcutIcon}>
-        <Ionicons name={icon} size={18} color={COLORS.brand} />
+        <Ionicons name={icon} size={18} color={colors.brand} />
       </View>
       <Text style={styles.shortcutLabel}>{label}</Text>
-      <Ionicons name="chevron-forward" size={16} color={COLORS.textLight} />
+      <Ionicons name="chevron-forward" size={16} color={colors.textLight} />
     </TouchableOpacity>
   );
 }
 
-const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: COLORS.ivory },
-  scroll: { padding: 16, paddingBottom: 36, gap: 12 },
-  headerCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 14,
-    backgroundColor: COLORS.surface,
-    borderRadius: 18,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  avatar: {
-    width: 50,
-    height: 50,
-    borderRadius: 16,
-    backgroundColor: COLORS.brand,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  avatarText: { color: "#fff", fontSize: 20, fontWeight: "800" },
-  name: { fontSize: 17, fontWeight: "800", color: COLORS.text },
-  email: { fontSize: 12, color: COLORS.textMuted },
-  badgeLine: { fontSize: 11, fontWeight: "700", color: COLORS.brand, marginTop: 3 },
-  card: {
-    backgroundColor: COLORS.surface,
-    borderRadius: 18,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    gap: 10,
-  },
-  cardTitle: { fontSize: 14, fontWeight: "800", color: COLORS.text },
-  shortcutRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    paddingVertical: 8,
-    borderTopWidth: 1,
-    borderTopColor: "#F1F5F9",
-  },
-  shortcutIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: 10,
-    backgroundColor: COLORS.brandSoft,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  shortcutLabel: { flex: 1, fontSize: 13, fontWeight: "700", color: COLORS.text },
-  input: {
-    backgroundColor: COLORS.ivory,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 14,
-  },
-  chipRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  chip: {
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 99,
-    backgroundColor: COLORS.ivory,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  chipActive: { backgroundColor: COLORS.brand, borderColor: COLORS.brand },
-  chipText: { fontSize: 12, fontWeight: "600", color: COLORS.text },
-  chipTextActive: { color: "#fff", fontWeight: "700" },
-  primaryBtn: {
-    backgroundColor: COLORS.brand,
-    borderRadius: 12,
-    paddingVertical: 12,
-    alignItems: "center",
-  },
-  primarySmall: {
-    backgroundColor: COLORS.brand,
-    borderRadius: 12,
-    paddingHorizontal: 16,
-    justifyContent: "center",
-  },
-  primaryBtnText: { color: "#fff", fontSize: 13, fontWeight: "700" },
-  secondaryBtn: {
-    backgroundColor: COLORS.brandSoft,
-    borderRadius: 12,
-    paddingVertical: 11,
-    alignItems: "center",
-  },
-  secondaryBtnText: { color: COLORS.brand, fontSize: 13, fontWeight: "700" },
-  devOtp: { fontSize: 12, fontWeight: "700", color: COLORS.amber },
-  subMuted: { fontSize: 11, color: COLORS.textMuted },
-  logoutBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-    backgroundColor: COLORS.roseSoft,
-    borderRadius: 14,
-    paddingVertical: 14,
-  },
-  logoutText: { color: COLORS.rose, fontSize: 14, fontWeight: "700" },
-});
+const createStyles = (colors: AppThemeColors) =>
+  StyleSheet.create({
+    safe: { flex: 1, backgroundColor: colors.ivory },
+    scroll: { padding: 16, paddingBottom: 36, gap: 12 },
+    headerCard: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 14,
+      backgroundColor: colors.surface,
+      borderRadius: 18,
+      padding: 16,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    avatar: {
+      width: 50,
+      height: 50,
+      borderRadius: 16,
+      backgroundColor: colors.brand,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    avatarText: { color: "#fff", fontSize: 20, fontWeight: "800" },
+    name: { fontSize: 17, fontWeight: "800", color: colors.text },
+    email: { fontSize: 12, color: colors.textMuted },
+    badgeLine: { fontSize: 11, fontWeight: "700", color: colors.brand, marginTop: 3 },
+    card: {
+      backgroundColor: colors.surface,
+      borderRadius: 18,
+      padding: 16,
+      borderWidth: 1,
+      borderColor: colors.border,
+      gap: 10,
+    },
+    cardTitle: { fontSize: 14, fontWeight: "800", color: colors.text },
+    shortcutRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 10,
+      paddingVertical: 8,
+      borderTopWidth: 1,
+      borderTopColor: colors.divider,
+    },
+    shortcutIcon: {
+      width: 34,
+      height: 34,
+      borderRadius: 10,
+      backgroundColor: colors.brandSoft,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    shortcutLabel: { flex: 1, fontSize: 13, fontWeight: "700", color: colors.text },
+    input: {
+      backgroundColor: colors.ivory,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 12,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      fontSize: 14,
+      color: colors.text,
+    },
+    chipRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+    chip: {
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+      borderRadius: 99,
+      backgroundColor: colors.ivory,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    chipActive: { backgroundColor: colors.brand, borderColor: colors.brand },
+    chipText: { fontSize: 12, fontWeight: "600", color: colors.text },
+    chipTextActive: { color: "#fff", fontWeight: "700" },
+    primaryBtn: {
+      backgroundColor: colors.brand,
+      borderRadius: 12,
+      paddingVertical: 12,
+      alignItems: "center",
+    },
+    primarySmall: {
+      backgroundColor: colors.brand,
+      borderRadius: 12,
+      paddingHorizontal: 16,
+      justifyContent: "center",
+    },
+    primaryBtnText: { color: "#fff", fontSize: 13, fontWeight: "700" },
+    secondaryBtn: {
+      backgroundColor: colors.brandSoft,
+      borderRadius: 12,
+      paddingVertical: 11,
+      alignItems: "center",
+    },
+    secondaryBtnText: { color: colors.brand, fontSize: 13, fontWeight: "700" },
+    devOtp: { fontSize: 12, fontWeight: "700", color: colors.amber },
+    subMuted: { fontSize: 11, color: colors.textMuted },
+    logoutBtn: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 8,
+      backgroundColor: colors.roseSoft,
+      borderRadius: 14,
+      paddingVertical: 14,
+    },
+    logoutText: { color: colors.rose, fontSize: 14, fontWeight: "700" },
+  });

@@ -578,14 +578,16 @@ def test_bank_statement_csv_reconciliation(client: TestClient):
 def test_mobile_otp_registration_login_and_forgot_password(client: TestClient):
     mobile = "+919876543210"
 
-    # 1. Request registration OTP
+    # 1. Request registration OTP (4-digit Local/Demo OTP)
     otp_res = client.post(
         "/api/v1/auth/otp/send",
         json={"mobile_number": mobile, "purpose": "REGISTER"},
     )
     assert otp_res.status_code == 200, otp_res.text
-    dev_otp = otp_res.json()["dev_otp"]
-    assert dev_otp and len(dev_otp) == 6
+    demo_otp = otp_res.json()["demo_otp"]
+    assert demo_otp and len(demo_otp) == 4
+    assert otp_res.json()["dev_otp"] == demo_otp
+    assert otp_res.json()["is_demo_otp"] is True
 
     # Cooldown check on immediate resend
     cd_res = client.post(
@@ -597,7 +599,7 @@ def test_mobile_otp_registration_login_and_forgot_password(client: TestClient):
     # Wrong OTP decrements attempts
     bad_ver = client.post(
         "/api/v1/auth/otp/verify",
-        json={"mobile_number": mobile, "otp": "000000", "purpose": "REGISTER"},
+        json={"mobile_number": mobile, "otp": "0000", "purpose": "REGISTER"},
     )
     assert bad_ver.status_code == 400
     assert "attempt" in bad_ver.json()["detail"].lower()
@@ -605,9 +607,10 @@ def test_mobile_otp_registration_login_and_forgot_password(client: TestClient):
     # Correct OTP verify
     ver_res = client.post(
         "/api/v1/auth/otp/verify",
-        json={"mobile_number": mobile, "otp": dev_otp, "purpose": "REGISTER"},
+        json={"mobile_number": mobile, "otp": demo_otp, "purpose": "REGISTER"},
     )
     assert ver_res.status_code == 200
+    assert ver_res.json()["message"] == "Mobile Number Verified Successfully!"
     ver_token = ver_res.json()["verification_token"]
     assert ver_token
 
@@ -617,6 +620,7 @@ def test_mobile_otp_registration_login_and_forgot_password(client: TestClient):
         json={
             "full_name": "Arthly Tester",
             "mobile_number": "9876543210",
+            "email": "arthlytester@example.com",
             "password": "MobilePass123!",
             "verification_token": ver_token,
         },
@@ -625,6 +629,7 @@ def test_mobile_otp_registration_login_and_forgot_password(client: TestClient):
     reg_data = reg_res.json()
     assert reg_data["user"]["mobile_verified"] is True
     assert reg_data["user"]["mobile_number"] == mobile
+    assert reg_data["user"]["settings"]["theme"] == "dark"
 
     # Duplicate mobile registration blocked
     dup_otp = client.post(
@@ -633,12 +638,27 @@ def test_mobile_otp_registration_login_and_forgot_password(client: TestClient):
     )
     assert dup_otp.status_code == 409
 
-    # Login with mobile number + password
+    # Login with mobile number + password (no OTP required)
     mob_login = client.post(
         "/api/v1/auth/login",
         json={"identifier": "9876543210", "password": "MobilePass123!"},
     )
     assert mob_login.status_code == 200
+
+    # Login error checks: unregistered mobile & wrong password
+    unreg_login = client.post(
+        "/api/v1/auth/login",
+        json={"identifier": "9111111111", "password": "MobilePass123!"},
+    )
+    assert unreg_login.status_code == 401
+    assert unreg_login.json()["detail"] == "Mobile Number Not Registered"
+
+    wrong_pw_login = client.post(
+        "/api/v1/auth/login",
+        json={"identifier": "9876543210", "password": "WrongPassword1!"},
+    )
+    assert wrong_pw_login.status_code == 401
+    assert wrong_pw_login.json()["detail"] == "Incorrect Password"
 
     # Forgot password via mobile OTP (non-enumerating for unknown numbers)
     unknown_fp = client.post(
@@ -935,26 +955,161 @@ def test_strong_password_validation_rejections(client: TestClient):
 
 
 def test_dev_test_otp_verification(client: TestClient):
+    from datetime import timedelta, timezone, datetime
+    from app.models.finance_plus import OtpVerification
+
     mobile = "+919876543299"
     send_res = client.post("/api/v1/auth/otp/send", json={"mobile_number": mobile, "purpose": "REGISTER"})
     assert send_res.status_code == 200
+    demo_otp = send_res.json()["demo_otp"]
+    assert demo_otp and len(demo_otp) == 4 and demo_otp.isdigit()
 
-    # Test OTP "123456" in dev mode succeeds
+    # Incorrect 4-digit OTP must fail
+    wrong_otp = "9999" if demo_otp != "9999" else "1111"
+    bad_res = client.post(
+        "/api/v1/auth/otp/verify",
+        json={"mobile_number": mobile, "otp": wrong_otp, "purpose": "REGISTER"},
+    )
+    assert bad_res.status_code == 400
+
+    # Valid 4-digit generated OTP succeeds
     verify_res = client.post(
         "/api/v1/auth/otp/verify",
-        json={"mobile_number": mobile, "otp": "123456", "purpose": "REGISTER"},
+        json={"mobile_number": mobile, "otp": demo_otp, "purpose": "REGISTER"},
     )
     assert verify_res.status_code == 200
     assert verify_res.json()["verified"] is True
     assert verify_res.json()["verification_token"] is not None
 
+    # Expired OTP validation
+    exp_mobile = "+919876543288"
+    send_exp = client.post("/api/v1/auth/otp/send", json={"mobile_number": exp_mobile, "purpose": "REGISTER"})
+    assert send_exp.status_code == 200
+    exp_otp = send_exp.json()["demo_otp"]
+
+    db = TestingSessionLocal()
+    try:
+        rec = db.query(OtpVerification).filter(OtpVerification.mobile_number == exp_mobile).first()
+        rec.expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+        db.commit()
+    finally:
+        db.close()
+
+    exp_res = client.post(
+        "/api/v1/auth/otp/verify",
+        json={"mobile_number": exp_mobile, "otp": exp_otp, "purpose": "REGISTER"},
+    )
+    assert exp_res.status_code == 400
+    assert "expired" in exp_res.json()["detail"].lower()
+
 
 def test_theme_update_endpoint(client: TestClient):
-    _, headers = _register_user(client, email="theme@example.com", name="Theme User")
-    res = client.put("/api/v1/settings/theme", headers=headers, json={"theme": "dark"})
-    assert res.status_code == 200
-    assert res.json()["theme"] == "dark"
+    reg, headers = _register_user(client, email="theme@example.com", name="Theme User")
+    # Default theme for new user MUST be dark
+    assert reg["user"]["settings"]["theme"] == "dark"
 
     res_light = client.put("/api/v1/settings/theme", headers=headers, json={"theme": "light"})
     assert res_light.status_code == 200
     assert res_light.json()["theme"] == "light"
+
+    res = client.put("/api/v1/settings/theme", headers=headers, json={"theme": "dark"})
+    assert res.status_code == 200
+    assert res.json()["theme"] == "dark"
+
+
+def test_register_otp_duplicate_email_and_new_otp_reset(client: TestClient):
+    # Register first user cleanly via standard helper
+    _register_user(client, email="dupemail@example.com", name="First User")
+
+    # Request OTP for a fresh mobile number
+    mobile = "+919811223344"
+    s1 = client.post("/api/v1/auth/otp/send", json={"mobile_number": mobile, "purpose": "REGISTER"})
+    assert s1.status_code == 200
+    otp1 = s1.json()["demo_otp"]
+    v1 = client.post(
+        "/api/v1/auth/otp/verify",
+        json={"mobile_number": mobile, "otp": otp1, "purpose": "REGISTER"},
+    )
+    assert v1.status_code == 200
+    assert v1.json()["message"] == "Mobile Number Verified Successfully!"
+
+    # Attempting to register with an already registered email must fail with 409
+    dup_res = client.post(
+        "/api/v1/auth/register-otp",
+        json={
+            "full_name": "Second User",
+            "mobile_number": mobile,
+            "otp": otp1,
+            "email": "dupemail@example.com",
+            "password": "Valid@Password1",
+        },
+    )
+    assert dup_res.status_code == 409
+    assert "email" in dup_res.json()["detail"].lower()
+
+    # Register with a fresh unique email succeeds and sets mobile_verified=True and theme=dark
+    ok_res = client.post(
+        "/api/v1/auth/register-otp",
+        json={
+            "full_name": "Second User",
+            "mobile_number": mobile,
+            "otp": otp1,
+            "email": "uniqueuser@example.com",
+            "password": "Valid@Password1",
+        },
+    )
+    assert ok_res.status_code == 201, ok_res.text
+    assert ok_res.json()["user"]["mobile_verified"] is True
+    assert ok_res.json()["user"]["settings"]["theme"] == "dark"
+
+
+def test_login_with_either_mobile_or_email(client: TestClient):
+    mobile = "9822334455"
+    email = "dual.login@example.com"
+    password = "Valid@Password1"
+
+    s1 = client.post("/api/v1/auth/otp/send", json={"mobile_number": mobile, "purpose": "REGISTER"})
+    assert s1.status_code == 200
+    otp = s1.json()["demo_otp"]
+
+    v1 = client.post(
+        "/api/v1/auth/otp/verify",
+        json={"mobile_number": mobile, "otp": otp, "purpose": "REGISTER"},
+    )
+    assert v1.status_code == 200
+
+    reg = client.post(
+        "/api/v1/auth/register-otp",
+        json={
+            "full_name": "Dual Login User",
+            "mobile_number": mobile,
+            "otp": otp,
+            "email": email,
+            "password": password,
+        },
+    )
+    assert reg.status_code == 201, reg.text
+
+    # Login with 10-digit mobile number
+    r_mob10 = client.post("/api/v1/auth/login", json={"identifier": mobile, "password": password})
+    assert r_mob10.status_code == 200, r_mob10.text
+    assert r_mob10.json()["user"]["email"] == email
+
+    # Login with +91 mobile number
+    r_mob_full = client.post("/api/v1/auth/login", json={"identifier": f"+91{mobile}", "password": password})
+    assert r_mob_full.status_code == 200, r_mob_full.text
+
+    # Login with registered email (mixed case)
+    r_email = client.post("/api/v1/auth/login", json={"identifier": "Dual.Login@Example.COM", "password": password})
+    assert r_email.status_code == 200, r_email.text
+    assert r_email.json()["user"]["mobile_number"] == f"+91{mobile}"
+
+    # Unregistered email returns clear message
+    r_bad_email = client.post("/api/v1/auth/login", json={"identifier": "missing@example.com", "password": password})
+    assert r_bad_email.status_code == 401
+    assert r_bad_email.json()["detail"] == "Email Address Not Registered"
+
+    # Non-email text without @ returns validation prompt
+    r_invalid = client.post("/api/v1/auth/login", json={"identifier": "notanumber", "password": password})
+    assert r_invalid.status_code == 400
+    assert "valid mobile number or email" in r_invalid.json()["detail"].lower()

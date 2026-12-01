@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Image,
@@ -12,24 +12,21 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { Link } from "expo-router";
+import { Link, useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
-import { ApiError, getApiBaseUrl, mobileApi, setApiBaseUrl } from "@/lib/api";
+import { ApiError, getApiBaseUrl, setApiBaseUrl } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
-import { COLORS } from "@/lib/format";
+import { AppThemeColors, useTheme } from "@/lib/theme-context";
 
 export default function LoginScreen() {
-  const { login, loginWithOtp } = useAuth();
-  const [mode, setMode] = useState<"PASSWORD" | "OTP">("PASSWORD");
+  const { login } = useAuth();
+  const { colors, logoSource } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+  const params = useLocalSearchParams<{ registered?: string }>();
 
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [mobileNumber, setMobileNumber] = useState("");
-  const [otp, setOtp] = useState("");
-  const [otpSent, setOtpSent] = useState(false);
-  const [devOtp, setDevOtp] = useState<string | null>(null);
-  const [cooldown, setCooldown] = useState(0);
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -38,15 +35,21 @@ export default function LoginScreen() {
   const [showServerBox, setShowServerBox] = useState(false);
   const [serverUrl, setServerUrl] = useState("");
 
+  const trimmedIdent = identifier.trim();
+  const isEmailMode = trimmedIdent.includes("@") || /[a-zA-Z]/.test(trimmedIdent);
+  const isPhoneMode = trimmedIdent.length > 0 && !isEmailMode;
+
   useEffect(() => {
-    getApiBaseUrl().then(setServerUrl).catch(() => { });
+    getApiBaseUrl().then(setServerUrl).catch(() => {});
   }, []);
 
   useEffect(() => {
-    if (cooldown <= 0) return;
-    const t = setTimeout(() => setCooldown((c) => c - 1), 1000);
-    return () => clearTimeout(t);
-  }, [cooldown]);
+    if (params.registered === "1") {
+      setInfo(
+        "Congratulations! Your account has been registered successfully. Log in with your mobile number or email and password."
+      );
+    }
+  }, [params.registered]);
 
   const handleSaveServerUrl = async () => {
     const updated = await setApiBaseUrl(serverUrl);
@@ -55,58 +58,22 @@ export default function LoginScreen() {
     setShowServerBox(false);
   };
 
-  const handlePasswordLogin = async () => {
+  const handleLogin = async () => {
     setError("");
-    setInfo("");
-    if (!identifier.trim() || !password) {
-      setError("Enter your registered mobile number or email and password.");
+    const trimmed = identifier.trim();
+    if (!trimmed) {
+      setError("Please enter your registered mobile number or email address.");
+      return;
+    }
+    if (!password) {
+      setError("Please enter your password.");
       return;
     }
     setBusy(true);
     try {
-      await login(identifier.trim(), password);
+      await login(trimmed, password);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not sign in.");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleSendOtp = async () => {
-    setError("");
-    setInfo("");
-    if (!mobileNumber.trim()) {
-      setError("Enter your verified mobile number.");
-      return;
-    }
-    setBusy(true);
-    try {
-      const res = await mobileApi.sendOtp({
-        mobile_number: mobileNumber.trim(),
-        purpose: "LOGIN",
-      });
-      setOtpSent(true);
-      setCooldown(res.cooldown_seconds || 60);
-      setDevOtp(res.dev_otp || null);
-      setInfo(`6-digit OTP sent to ${res.mobile_number}.`);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to send OTP.");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleOtpLogin = async () => {
-    setError("");
-    if (!otp.trim()) {
-      setError("Enter the 6-digit OTP.");
-      return;
-    }
-    setBusy(true);
-    try {
-      await loginWithOtp(mobileNumber.trim(), { otp: otp.trim() });
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Invalid or expired OTP.");
     } finally {
       setBusy(false);
     }
@@ -120,192 +87,127 @@ export default function LoginScreen() {
       >
         <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
           <View style={styles.brandHeader}>
-            <Image
-              source={require("../../assets/icon.png")}
-              style={styles.brandLogo}
-              resizeMode="contain"
-            />
+            <Image source={logoSource} style={styles.brandLogo} resizeMode="contain" />
             <Text style={styles.brandName}>Arthly</Text>
             <Text style={styles.brandSub}>Personal Finance & Smart Wealth Tracker</Text>
           </View>
 
           <View style={styles.card}>
             <Text style={styles.cardTitle}>Welcome back</Text>
-            <Text style={styles.cardSubtitle}>Sign in with Password or Mobile OTP</Text>
-
-            <View style={styles.tabRow}>
-              <TouchableOpacity
-                style={[styles.tabBtn, mode === "PASSWORD" && styles.tabBtnActive]}
-                onPress={() => {
-                  setMode("PASSWORD");
-                  setError("");
-                }}
-              >
-                <Text style={[styles.tabText, mode === "PASSWORD" && styles.tabTextActive]}>
-                  Password
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.tabBtn, mode === "OTP" && styles.tabBtnActive]}
-                onPress={() => {
-                  setMode("OTP");
-                  setError("");
-                }}
-              >
-                <Text style={[styles.tabText, mode === "OTP" && styles.tabTextActive]}>
-                  Mobile OTP
-                </Text>
-              </TouchableOpacity>
-            </View>
+            <Text style={styles.cardSubtitle}>Login with your registered Mobile Number or Email & Password</Text>
 
             {error ? (
               <View style={styles.errorBox}>
+                <Ionicons name="alert-circle" size={16} color={colors.danger} style={{ marginRight: 6 }} />
                 <Text style={styles.errorText}>{error}</Text>
               </View>
             ) : null}
 
             {info ? (
               <View style={styles.infoBox}>
+                <Ionicons name="checkmark-circle" size={16} color={colors.success} style={{ marginRight: 6 }} />
                 <Text style={styles.infoText}>{info}</Text>
               </View>
             ) : null}
 
-            {mode === "PASSWORD" ? (
-              <>
-                <Text style={styles.label}>Mobile Number or Email</Text>
-                <TextInput
-                  style={styles.input}
-                  value={identifier}
-                  onChangeText={setIdentifier}
-                  autoCapitalize="none"
-                  placeholder="+91 9876543210 or name@example.com"
-                  placeholderTextColor={COLORS.textLight}
-                />
-
-                <Text style={styles.label}>Password</Text>
-                <View style={{ position: "relative" }}>
-                  <TextInput
-                    style={[styles.input, { paddingRight: 44 }]}
-                    value={password}
-                    onChangeText={setPassword}
-                    secureTextEntry={!showPassword}
-                    placeholder="••••••••"
-                    placeholderTextColor={COLORS.textLight}
-                  />
-                  <TouchableOpacity
-                    onPress={() => setShowPassword((p) => !p)}
-                    style={{ position: "absolute", right: 12, top: 12, padding: 2 }}
-                  >
-                    <Ionicons
-                      name={showPassword ? "eye-off-outline" : "eye-outline"}
-                      size={20}
-                      color={COLORS.textMuted}
-                    />
-                  </TouchableOpacity>
-                </View>
-
-                <Link href="/(auth)/forgot-password" style={styles.forgotLink}>
-                  Forgot Password? Reset via Mobile OTP
-                </Link>
-
-                <TouchableOpacity
-                  style={styles.primaryBtn}
-                  onPress={handlePasswordLogin}
-                  disabled={busy}
+            <Text style={styles.label}>Mobile Number or Email</Text>
+            <View style={{ position: "relative" }}>
+              <TextInput
+                style={[styles.input, { paddingRight: 64 }]}
+                value={identifier}
+                onChangeText={setIdentifier}
+                autoCapitalize="none"
+                autoCorrect={false}
+                keyboardType="email-address"
+                placeholder="Enter Mobile Number or Email"
+                placeholderTextColor={colors.textLight}
+              />
+              {isPhoneMode ? (
+                <View
+                  style={{
+                    position: "absolute",
+                    right: 10,
+                    top: 11,
+                    backgroundColor: colors.surfaceAlt,
+                    borderRadius: 6,
+                    paddingHorizontal: 7,
+                    paddingVertical: 3,
+                  }}
                 >
-                  {busy ? (
-                    <ActivityIndicator color="#fff" />
-                  ) : (
-                    <Text style={styles.primaryBtnText}>Sign In</Text>
-                  )}
-                </TouchableOpacity>
-              </>
-            ) : (
-              <>
-                <Text style={styles.label}>Verified Mobile Number</Text>
-                <TextInput
-                  style={styles.input}
-                  value={mobileNumber}
-                  onChangeText={setMobileNumber}
-                  keyboardType="phone-pad"
-                  placeholder="+91 9876543210"
-                  placeholderTextColor={COLORS.textLight}
+                  <Text style={{ fontSize: 11, fontWeight: "700", color: colors.text }}>+91</Text>
+                </View>
+              ) : trimmedIdent.includes("@") ? (
+                <View
+                  style={{
+                    position: "absolute",
+                    right: 10,
+                    top: 11,
+                    backgroundColor: colors.brandSoft,
+                    borderRadius: 6,
+                    paddingHorizontal: 7,
+                    paddingVertical: 3,
+                  }}
+                >
+                  <Text style={{ fontSize: 11, fontWeight: "700", color: colors.brand }}>Email</Text>
+                </View>
+              ) : null}
+            </View>
+
+            <Text style={styles.label}>Password</Text>
+            <View style={{ position: "relative" }}>
+              <TextInput
+                style={[styles.input, { paddingRight: 44 }]}
+                value={password}
+                onChangeText={setPassword}
+                secureTextEntry={!showPassword}
+                placeholder="Enter Password"
+                placeholderTextColor={colors.textLight}
+              />
+              <TouchableOpacity
+                onPress={() => setShowPassword((p) => !p)}
+                style={{ position: "absolute", right: 12, top: 12, padding: 2 }}
+                accessibilityLabel={showPassword ? "Hide password" : "Show password"}
+              >
+                <Ionicons
+                  name={showPassword ? "eye-off-outline" : "eye-outline"}
+                  size={20}
+                  color={colors.textMuted}
                 />
+              </TouchableOpacity>
+            </View>
 
-                {otpSent && (
-                  <>
-                    <Text style={styles.label}>6-Digit OTP</Text>
-                    <TextInput
-                      style={[styles.input, styles.otpInput]}
-                      value={otp}
-                      onChangeText={setOtp}
-                      keyboardType="number-pad"
-                      maxLength={6}
-                      placeholder="• • • • • •"
-                      placeholderTextColor={COLORS.textLight}
-                    />
-                  </>
-                )}
+            <Link href="/(auth)/forgot-password" style={styles.forgotLink}>
+              Forgot Password?
+            </Link>
 
-                {devOtp ? (
-                  <Text style={styles.devOtpText}>Dev OTP: {devOtp}</Text>
-                ) : null}
-
-                {!otpSent ? (
-                  <TouchableOpacity style={styles.primaryBtn} onPress={handleSendOtp} disabled={busy}>
-                    {busy ? (
-                      <ActivityIndicator color="#fff" />
-                    ) : (
-                      <Text style={styles.primaryBtnText}>Send OTP</Text>
-                    )}
-                  </TouchableOpacity>
-                ) : (
-                  <View style={{ gap: 10, marginTop: 6 }}>
-                    <TouchableOpacity
-                      style={styles.primaryBtn}
-                      onPress={handleOtpLogin}
-                      disabled={busy}
-                    >
-                      {busy ? (
-                        <ActivityIndicator color="#fff" />
-                      ) : (
-                        <Text style={styles.primaryBtnText}>Verify & Sign In</Text>
-                      )}
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      disabled={cooldown > 0 || busy}
-                      onPress={handleSendOtp}
-                      style={styles.resendBtn}
-                    >
-                      <Text style={styles.resendText}>
-                        {cooldown > 0 ? `Resend OTP in ${cooldown}s` : "Resend OTP"}
-                      </Text>
-                    </TouchableOpacity>
-                  </View>
-                )}
-              </>
-            )}
+            <TouchableOpacity style={styles.primaryBtn} onPress={handleLogin} disabled={busy}>
+              {busy ? (
+                <ActivityIndicator color="#fff" />
+              ) : (
+                <Text style={styles.primaryBtnText}>Login</Text>
+              )}
+            </TouchableOpacity>
 
             <View style={styles.footerRow}>
               <Text style={styles.footerMuted}>New to Arthly? </Text>
               <Link href="/(auth)/register" style={styles.footerLink}>
-                Create Account
+                Create New Account
               </Link>
             </View>
           </View>
 
           <TouchableOpacity
+            onPress={() => setShowServerBox((s) => !s)}
             style={styles.serverToggle}
-            onPress={() => setShowServerBox((v) => !v)}
           >
-            <Ionicons name="server-outline" size={14} color={COLORS.textMuted} />
+            <Ionicons name="server-outline" size={14} color={colors.textMuted} />
             <Text style={styles.serverToggleText}>
-              {showServerBox ? "Hide Server URL Settings" : "Server Connection Settings"}
+              {showServerBox ? "Hide API Server Settings" : "API Server Settings"}
             </Text>
           </TouchableOpacity>
 
           {showServerBox && (
-            <View style={styles.serverCard}>
+            <View style={styles.serverBox}>
               <Text style={styles.label}>Backend API URL</Text>
               <TextInput
                 style={styles.input}
@@ -313,9 +215,10 @@ export default function LoginScreen() {
                 onChangeText={setServerUrl}
                 autoCapitalize="none"
                 placeholder="http://192.168.1.10:8000/api/v1"
+                placeholderTextColor={colors.textLight}
               />
               <TouchableOpacity style={styles.secondaryBtn} onPress={handleSaveServerUrl}>
-                <Text style={styles.secondaryBtnText}>Save Server URL</Text>
+                <Text style={styles.secondaryBtnText}>Save API URL</Text>
               </TouchableOpacity>
             </View>
           )}
@@ -325,126 +228,118 @@ export default function LoginScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: COLORS.ivory },
-  scroll: { flexGrow: 1, padding: 20, justifyContent: "center" },
-  brandHeader: { alignItems: "center", marginBottom: 24 },
-  brandLogo: {
-    width: 68,
-    height: 68,
-    borderRadius: 18,
-    marginBottom: 10,
-  },
-  logoBox: {
-    width: 56,
-    height: 56,
-    borderRadius: 18,
-    backgroundColor: COLORS.brand,
-    alignItems: "center",
-    justifyContent: "center",
-    marginBottom: 10,
-  },
-  brandName: { fontSize: 24, fontWeight: "800", color: COLORS.text },
-  brandSub: { fontSize: 13, color: COLORS.textMuted, marginTop: 2 },
-  card: {
-    backgroundColor: COLORS.surface,
-    borderRadius: 22,
-    padding: 20,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  cardTitle: { fontSize: 20, fontWeight: "800", color: COLORS.text },
-  cardSubtitle: { fontSize: 13, color: COLORS.textMuted, marginTop: 2, marginBottom: 16 },
-  tabRow: {
-    flexDirection: "row",
-    backgroundColor: COLORS.ivory,
-    borderRadius: 12,
-    padding: 4,
-    marginBottom: 14,
-  },
-  tabBtn: { flex: 1, paddingVertical: 8, borderRadius: 9, alignItems: "center" },
-  tabBtnActive: { backgroundColor: COLORS.surface },
-  tabText: { fontSize: 13, fontWeight: "600", color: COLORS.textMuted },
-  tabTextActive: { color: COLORS.brand, fontWeight: "700" },
-  label: { fontSize: 12, fontWeight: "700", color: COLORS.text, marginBottom: 6, marginTop: 8 },
-  input: {
-    backgroundColor: COLORS.ivory,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-    fontSize: 14,
-    color: COLORS.text,
-  },
-  otpInput: { fontSize: 18, letterSpacing: 6, fontWeight: "700", textAlign: "center" },
-  forgotLink: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: COLORS.brand,
-    alignSelf: "flex-end",
-    marginTop: 10,
-    marginBottom: 14,
-  },
-  primaryBtn: {
-    backgroundColor: COLORS.brand,
-    borderRadius: 14,
-    paddingVertical: 14,
-    alignItems: "center",
-    marginTop: 6,
-  },
-  primaryBtnText: { color: "#fff", fontSize: 15, fontWeight: "700" },
-  resendBtn: { alignItems: "center", paddingVertical: 8 },
-  resendText: { fontSize: 13, fontWeight: "600", color: COLORS.brand },
-  errorBox: {
-    backgroundColor: COLORS.roseSoft,
-    padding: 10,
-    borderRadius: 10,
-    marginBottom: 8,
-  },
-  errorText: { color: COLORS.rose, fontSize: 12, fontWeight: "600" },
-  infoBox: {
-    backgroundColor: COLORS.sageSoft,
-    padding: 10,
-    borderRadius: 10,
-    marginBottom: 8,
-  },
-  infoText: { color: COLORS.sage, fontSize: 12, fontWeight: "600" },
-  devOtpText: {
-    marginTop: 8,
-    padding: 8,
-    backgroundColor: COLORS.amberSoft,
-    color: COLORS.amber,
-    borderRadius: 8,
-    fontSize: 12,
-    fontWeight: "700",
-    textAlign: "center",
-  },
-  footerRow: { flexDirection: "row", justifyContent: "center", marginTop: 18 },
-  footerMuted: { fontSize: 13, color: COLORS.textMuted },
-  footerLink: { fontSize: 13, fontWeight: "700", color: COLORS.brand },
-  serverToggle: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-    marginTop: 18,
-  },
-  serverToggleText: { fontSize: 12, color: COLORS.textMuted, fontWeight: "600" },
-  serverCard: {
-    marginTop: 10,
-    backgroundColor: COLORS.surface,
-    borderRadius: 16,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  secondaryBtn: {
-    marginTop: 10,
-    backgroundColor: COLORS.text,
-    borderRadius: 12,
-    paddingVertical: 11,
-    alignItems: "center",
-  },
-  secondaryBtnText: { color: "#fff", fontSize: 13, fontWeight: "700" },
-});
+const createStyles = (colors: AppThemeColors) =>
+  StyleSheet.create({
+    safe: { flex: 1, backgroundColor: colors.ivory },
+    scroll: { flexGrow: 1, padding: 20, justifyContent: "center" },
+    brandHeader: { alignItems: "center", marginBottom: 22 },
+    brandLogo: { width: 72, height: 72, borderRadius: 18, marginBottom: 10 },
+    brandName: { fontSize: 26, fontWeight: "800", color: colors.text, letterSpacing: -0.5 },
+    brandSub: { fontSize: 12, color: colors.textMuted, marginTop: 4, textAlign: "center" },
+    card: {
+      backgroundColor: colors.surface,
+      borderRadius: 24,
+      padding: 20,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    cardTitle: { fontSize: 19, fontWeight: "800", color: colors.text },
+    cardSubtitle: { fontSize: 12, color: colors.textMuted, marginTop: 2, marginBottom: 14 },
+    errorBox: {
+      flexDirection: "row",
+      alignItems: "center",
+      backgroundColor: colors.roseSoft,
+      borderRadius: 12,
+      padding: 10,
+      marginBottom: 12,
+    },
+    errorText: { color: colors.danger, fontSize: 12, fontWeight: "600", flex: 1 },
+    infoBox: {
+      flexDirection: "row",
+      alignItems: "center",
+      backgroundColor: colors.sageSoft,
+      borderRadius: 12,
+      padding: 10,
+      marginBottom: 12,
+    },
+    infoText: { color: colors.success, fontSize: 12, fontWeight: "600", flex: 1 },
+    label: { fontSize: 12, fontWeight: "700", color: colors.text, marginBottom: 6, marginTop: 10 },
+    phoneInputRow: { flexDirection: "row", alignItems: "center" },
+    countryCodeBadge: {
+      paddingHorizontal: 13,
+      paddingVertical: 12,
+      borderTopLeftRadius: 12,
+      borderBottomLeftRadius: 12,
+      backgroundColor: colors.surfaceAlt,
+      borderWidth: 1,
+      borderRightWidth: 0,
+      borderColor: colors.border,
+    },
+    countryCodeText: { fontSize: 13, fontWeight: "700", color: colors.text },
+    phoneInput: {
+      flex: 1,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderTopRightRadius: 12,
+      borderBottomRightRadius: 12,
+      paddingHorizontal: 14,
+      paddingVertical: 11,
+      fontSize: 14,
+      color: colors.text,
+      backgroundColor: colors.ivory,
+    },
+    input: {
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 12,
+      paddingHorizontal: 14,
+      paddingVertical: 11,
+      fontSize: 14,
+      color: colors.text,
+      backgroundColor: colors.ivory,
+    },
+    forgotLink: {
+      color: colors.brand,
+      fontSize: 12,
+      fontWeight: "700",
+      marginTop: 10,
+      textAlign: "right",
+    },
+    primaryBtn: {
+      backgroundColor: colors.brand,
+      borderRadius: 14,
+      paddingVertical: 13,
+      alignItems: "center",
+      marginTop: 16,
+    },
+    primaryBtnText: { color: "#fff", fontWeight: "700", fontSize: 15 },
+    secondaryBtn: {
+      backgroundColor: colors.surfaceAlt,
+      borderRadius: 12,
+      paddingVertical: 11,
+      alignItems: "center",
+      marginTop: 10,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    secondaryBtnText: { color: colors.text, fontWeight: "700", fontSize: 13 },
+    footerRow: { flexDirection: "row", justifyContent: "center", marginTop: 18 },
+    footerMuted: { color: colors.textMuted, fontSize: 13 },
+    footerLink: { color: colors.brand, fontWeight: "700", fontSize: 13 },
+    serverToggle: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 6,
+      marginTop: 16,
+    },
+    serverToggleText: { color: colors.textMuted, fontSize: 12 },
+    serverBox: {
+      marginTop: 10,
+      backgroundColor: colors.surface,
+      borderRadius: 16,
+      padding: 14,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+  });

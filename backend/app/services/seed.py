@@ -117,7 +117,7 @@ def seed_user_defaults(db: Session, user_id: str) -> None:
                 user_id=user_id,
                 currency_code="INR",
                 currency_symbol="₹",
-                theme="light",
+                theme="dark",
             )
         )
 

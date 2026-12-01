@@ -8,7 +8,9 @@ export const THEME_COLORS = {
   light: {
     ivory: "#F8FAFC",
     surface: "#FFFFFF",
+    surfaceAlt: "#F1F5F9",
     border: "#E2E8F0",
+    divider: "#F1F5F9",
     text: "#0F172A",
     textMuted: "#64748B",
     textLight: "#94A3B8",
@@ -16,6 +18,7 @@ export const THEME_COLORS = {
     brandDark: "#1E3A8A",
     brandSoft: "#EFF6FF",
     indigo: "#4F46E5",
+    indigoSoft: "#EEF2FF",
     sage: "#10B981",
     sageSoft: "#ECFDF5",
     rose: "#E11D48",
@@ -24,18 +27,22 @@ export const THEME_COLORS = {
     amberSoft: "#FFFBEB",
     success: "#10B981",
     danger: "#E11D48",
+    heroBg: "#0F172A",
   },
   dark: {
-    ivory: "#090D16",
-    surface: "#111827",
-    border: "#1F2937",
-    text: "#F9FAFB",
-    textMuted: "#9CA3AF",
-    textLight: "#6B7280",
+    ivory: "#081210",
+    surface: "#0F172A",
+    surfaceAlt: "#1E293B",
+    border: "#1E293B",
+    divider: "#1E293B",
+    text: "#F8FAFC",
+    textMuted: "#94A3B8",
+    textLight: "#64748B",
     brand: "#3B82F6",
     brandDark: "#60A5FA",
-    brandSoft: "#1E293B",
-    indigo: "#6366F1",
+    brandSoft: "#172554",
+    indigo: "#818CF8",
+    indigoSoft: "#1E1B4B",
     sage: "#10B981",
     sageSoft: "#064E3B",
     rose: "#F43F5E",
@@ -44,12 +51,15 @@ export const THEME_COLORS = {
     amberSoft: "#451A03",
     success: "#10B981",
     danger: "#F43F5E",
+    heroBg: "#0F2922",
   },
 };
 
+export type AppThemeColors = typeof THEME_COLORS.dark;
+
 interface ThemeContextValue {
   theme: ThemeMode;
-  colors: typeof THEME_COLORS.light;
+  colors: AppThemeColors;
   logoSource: any;
   setTheme: (t: ThemeMode) => void;
   toggleTheme: () => void;
@@ -60,13 +70,16 @@ const STORAGE_KEY = "arthly_theme_preference";
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const [theme, setThemeState] = useState<ThemeMode>("light");
+  // Dark Theme MUST be the default theme for every new user
+  const [theme, setThemeState] = useState<ThemeMode>("dark");
 
   useEffect(() => {
     AsyncStorage.getItem(STORAGE_KEY)
       .then((stored) => {
-        if (stored === "dark" || stored === "light") {
-          setThemeState(stored);
+        if (stored === "light") {
+          setThemeState("light");
+        } else {
+          setThemeState("dark");
         }
       })
       .catch(() => {});
@@ -99,9 +112,9 @@ export function useTheme() {
   const ctx = useContext(ThemeContext);
   if (!ctx) {
     return {
-      theme: "light" as ThemeMode,
-      colors: THEME_COLORS.light,
-      logoSource: require("../../assets/logo-light.png"),
+      theme: "dark" as ThemeMode,
+      colors: THEME_COLORS.dark,
+      logoSource: require("../../assets/logo-dark.png"),
       setTheme: () => {},
       toggleTheme: () => {},
     };

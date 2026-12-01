@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -13,11 +13,14 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { ApiError, mobileApi } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
-import { COLORS, formatCompact, formatCurrency, MONTH_NAMES } from "@/lib/format";
+import { AppThemeColors, useTheme } from "@/lib/theme-context";
+import { formatCompact, formatCurrency, MONTH_NAMES } from "@/lib/format";
 import { EnhancedAnalyticsResponse } from "@/types";
 
 export default function ReportsAndAnalyticsScreen() {
   const { currencySymbol, currencyCode } = useAuth();
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
   const now = new Date();
   const [month, setMonth] = useState(now.getMonth() + 1);
@@ -29,7 +32,7 @@ export default function ReportsAndAnalyticsScreen() {
     mobileApi
       .getEnhancedAnalytics({ month, year })
       .then(setAnalytics)
-      .catch(() => {});
+      .catch(() => { });
   }, [month, year]);
 
   useFocusEffect(
@@ -82,35 +85,35 @@ export default function ReportsAndAnalyticsScreen() {
       title: "Monthly Financial Summary PDF",
       sub: "Income, expenses, savings & category peaks",
       icon: "document-text-outline",
-      color: COLORS.brand,
+      color: colors.brand,
     },
     {
       type: "pdf/expense",
       title: "Expense Report PDF",
       sub: "All monthly expense transactions",
       icon: "trending-down-outline",
-      color: COLORS.rose,
+      color: colors.rose,
     },
     {
       type: "pdf/income",
       title: "Income Report PDF",
       sub: "Salary, bonus & inflow ledger",
       icon: "trending-up-outline",
-      color: COLORS.sage,
+      color: colors.sage,
     },
     {
       type: "excel",
       title: "Excel Workbook (.xlsx)",
       sub: "Formatted spreadsheet for analysis",
       icon: "grid-outline",
-      color: "#059669",
+      color: colors.sage,
     },
     {
       type: "csv",
       title: "CSV Export (.csv)",
       sub: "Raw tabular ledger export",
       icon: "download-outline",
-      color: COLORS.textMuted,
+      color: colors.textMuted,
     },
   ];
 
@@ -119,7 +122,7 @@ export default function ReportsAndAnalyticsScreen() {
       <ScrollView contentContainerStyle={styles.scroll}>
         <View style={styles.headerRow}>
           <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-            <Ionicons name="arrow-back" size={20} color={COLORS.text} />
+            <Ionicons name="arrow-back" size={20} color={colors.text} />
           </TouchableOpacity>
           <View style={{ flex: 1 }}>
             <Text style={styles.title}>Analytics & Reports</Text>
@@ -129,41 +132,39 @@ export default function ReportsAndAnalyticsScreen() {
 
         <View style={styles.monthBar}>
           <TouchableOpacity onPress={prevMonth} style={styles.arrow}>
-            <Ionicons name="chevron-back" size={18} color={COLORS.text} />
+            <Ionicons name="chevron-back" size={18} color={colors.text} />
           </TouchableOpacity>
           <Text style={styles.monthText}>
             {MONTH_NAMES[month - 1]} {year}
           </Text>
           <TouchableOpacity onPress={nextMonth} style={styles.arrow}>
-            <Ionicons name="chevron-forward" size={18} color={COLORS.text} />
+            <Ionicons name="chevron-forward" size={18} color={colors.text} />
           </TouchableOpacity>
         </View>
 
         {analytics && (
           <>
-            {/* Yearly Totals */}
             <View style={styles.kpiRow}>
               <View style={styles.kpiTile}>
                 <Text style={styles.kpiLabel}>{analytics.year} Income</Text>
-                <Text style={[styles.kpiVal, { color: COLORS.sage }]}>
+                <Text style={[styles.kpiVal, { color: colors.sage }]}>
                   {formatCompact(analytics.yearly_income, currencySymbol)}
                 </Text>
               </View>
               <View style={styles.kpiTile}>
                 <Text style={styles.kpiLabel}>{analytics.year} Expense</Text>
-                <Text style={[styles.kpiVal, { color: COLORS.rose }]}>
+                <Text style={[styles.kpiVal, { color: colors.rose }]}>
                   {formatCompact(analytics.yearly_expenses, currencySymbol)}
                 </Text>
               </View>
               <View style={styles.kpiTile}>
                 <Text style={styles.kpiLabel}>Savings Rate</Text>
-                <Text style={[styles.kpiVal, { color: COLORS.brand }]}>
+                <Text style={[styles.kpiVal, { color: colors.brand }]}>
                   {analytics.yearly_savings_rate.toFixed(0)}%
                 </Text>
               </View>
             </View>
 
-            {/* Weekly Spending */}
             <View style={styles.card}>
               <Text style={styles.cardTitle}>Weekly Spending Breakdown</Text>
               {analytics.weekly_analysis.map((w) => (
@@ -177,7 +178,6 @@ export default function ReportsAndAnalyticsScreen() {
               ))}
             </View>
 
-            {/* Budget vs Actual */}
             {analytics.budget_vs_actual.length > 0 && (
               <View style={styles.card}>
                 <Text style={styles.cardTitle}>Budget vs Actual</Text>
@@ -204,7 +204,7 @@ export default function ReportsAndAnalyticsScreen() {
             disabled={downloading !== null}
             onPress={() => handleDownload(r.type, r.title)}
           >
-            <View style={[styles.reportIcon, { backgroundColor: `${r.color}18` }]}>
+            <View style={[styles.reportIcon, { backgroundColor: `${r.color}20` }]}>
               <Ionicons name={r.icon} size={20} color={r.color} />
             </View>
             <View style={{ flex: 1 }}>
@@ -212,9 +212,9 @@ export default function ReportsAndAnalyticsScreen() {
               <Text style={styles.reportSub}>{r.sub}</Text>
             </View>
             {downloading === r.type ? (
-              <ActivityIndicator size="small" color={COLORS.brand} />
+              <ActivityIndicator size="small" color={colors.brand} />
             ) : (
-              <Ionicons name="share-outline" size={20} color={COLORS.brand} />
+              <Ionicons name="share-outline" size={20} color={colors.brand} />
             )}
           </TouchableOpacity>
         ))}
@@ -223,82 +223,83 @@ export default function ReportsAndAnalyticsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: COLORS.ivory },
-  scroll: { padding: 16, paddingBottom: 32, gap: 12 },
-  headerRow: { flexDirection: "row", alignItems: "center", gap: 10 },
-  backBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  title: { fontSize: 20, fontWeight: "800", color: COLORS.text },
-  sub: { fontSize: 11, color: COLORS.textMuted },
-  monthBar: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    backgroundColor: COLORS.surface,
-    borderRadius: 14,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  arrow: { padding: 4 },
-  monthText: { fontSize: 14, fontWeight: "700", color: COLORS.text },
-  kpiRow: { flexDirection: "row", gap: 8 },
-  kpiTile: {
-    flex: 1,
-    backgroundColor: COLORS.surface,
-    borderRadius: 14,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  kpiLabel: { fontSize: 10, fontWeight: "700", color: COLORS.textMuted },
-  kpiVal: { fontSize: 16, fontWeight: "800", marginTop: 4 },
-  card: {
-    backgroundColor: COLORS.surface,
-    borderRadius: 16,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    gap: 8,
-  },
-  cardTitle: { fontSize: 14, fontWeight: "800", color: COLORS.text },
-  dataRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    paddingVertical: 5,
-    borderTopWidth: 1,
-    borderTopColor: "#F1F5F9",
-  },
-  rowName: { fontSize: 12, fontWeight: "700", color: COLORS.text },
-  rowVal: { fontSize: 12, color: COLORS.textMuted },
-  sectionHeading: { fontSize: 15, fontWeight: "800", color: COLORS.text, marginTop: 4 },
-  reportCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    backgroundColor: COLORS.surface,
-    borderRadius: 16,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  reportIcon: {
-    width: 42,
-    height: 42,
-    borderRadius: 12,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  reportTitle: { fontSize: 13, fontWeight: "800", color: COLORS.text },
-  reportSub: { fontSize: 11, color: COLORS.textMuted, marginTop: 1 },
-});
+const createStyles = (colors: AppThemeColors) =>
+  StyleSheet.create({
+    safe: { flex: 1, backgroundColor: colors.ivory },
+    scroll: { padding: 16, paddingBottom: 32, gap: 12 },
+    headerRow: { flexDirection: "row", alignItems: "center", gap: 10 },
+    backBtn: {
+      width: 38,
+      height: 38,
+      borderRadius: 12,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    title: { fontSize: 20, fontWeight: "800", color: colors.text },
+    sub: { fontSize: 11, color: colors.textMuted },
+    monthBar: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      alignItems: "center",
+      backgroundColor: colors.surface,
+      borderRadius: 14,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    arrow: { padding: 4 },
+    monthText: { fontSize: 14, fontWeight: "700", color: colors.text },
+    kpiRow: { flexDirection: "row", gap: 8 },
+    kpiTile: {
+      flex: 1,
+      backgroundColor: colors.surface,
+      borderRadius: 14,
+      padding: 12,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    kpiLabel: { fontSize: 10, fontWeight: "700", color: colors.textMuted },
+    kpiVal: { fontSize: 16, fontWeight: "800", marginTop: 4 },
+    card: {
+      backgroundColor: colors.surface,
+      borderRadius: 16,
+      padding: 14,
+      borderWidth: 1,
+      borderColor: colors.border,
+      gap: 8,
+    },
+    cardTitle: { fontSize: 14, fontWeight: "800", color: colors.text },
+    dataRow: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      paddingVertical: 5,
+      borderTopWidth: 1,
+      borderTopColor: colors.divider,
+    },
+    rowName: { fontSize: 12, fontWeight: "700", color: colors.text },
+    rowVal: { fontSize: 12, color: colors.textMuted },
+    sectionHeading: { fontSize: 15, fontWeight: "800", color: colors.text, marginTop: 4 },
+    reportCard: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 12,
+      backgroundColor: colors.surface,
+      borderRadius: 16,
+      padding: 14,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    reportIcon: {
+      width: 42,
+      height: 42,
+      borderRadius: 12,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    reportTitle: { fontSize: 13, fontWeight: "800", color: colors.text },
+    reportSub: { fontSize: 11, color: colors.textMuted, marginTop: 1 },
+  });

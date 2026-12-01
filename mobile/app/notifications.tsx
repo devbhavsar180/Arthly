@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -14,11 +14,13 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { mobileApi } from "@/lib/api";
-import { COLORS } from "@/lib/format";
+import { AppThemeColors, useTheme } from "@/lib/theme-context";
 import { AppNotification, NotificationPreferences } from "@/types";
 
 export default function NotificationsScreen() {
   const router = useRouter();
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const [items, setItems] = useState<AppNotification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [prefs, setPrefs] = useState<NotificationPreferences | null>(null);
@@ -90,30 +92,31 @@ export default function NotificationsScreen() {
               setRefreshing(true);
               loadData();
             }}
+            tintColor={colors.brand}
           />
         }
       >
         <View style={styles.headerRow}>
           <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-            <Ionicons name="arrow-back" size={20} color={COLORS.text} />
+            <Ionicons name="arrow-back" size={20} color={colors.text} />
           </TouchableOpacity>
           <View style={{ flex: 1 }}>
             <Text style={styles.title}>Notifications</Text>
             <Text style={styles.sub}>{unreadCount} unread alert(s)</Text>
           </View>
           <TouchableOpacity onPress={handleCheckReminders} style={styles.iconAction}>
-            <Ionicons name="sparkles-outline" size={18} color={COLORS.brand} />
+            <Ionicons name="sparkles-outline" size={18} color={colors.brand} />
           </TouchableOpacity>
           <TouchableOpacity onPress={handleMarkAll} style={styles.iconAction}>
-            <Ionicons name="checkmark-done-outline" size={18} color={COLORS.sage} />
+            <Ionicons name="checkmark-done-outline" size={18} color={colors.sage} />
           </TouchableOpacity>
         </View>
 
         {loading ? (
-          <ActivityIndicator style={{ marginTop: 24 }} color={COLORS.brand} />
+          <ActivityIndicator style={{ marginTop: 24 }} color={colors.brand} />
         ) : items.length === 0 ? (
           <View style={styles.emptyCard}>
-            <Ionicons name="notifications-off-outline" size={32} color={COLORS.textLight} />
+            <Ionicons name="notifications-off-outline" size={32} color={colors.textLight} />
             <Text style={styles.emptyText}>No notifications yet.</Text>
           </View>
         ) : (
@@ -136,7 +139,7 @@ export default function NotificationsScreen() {
                     loadData();
                   }}
                 >
-                  <Ionicons name="trash-outline" size={15} color={COLORS.textLight} />
+                  <Ionicons name="trash-outline" size={15} color={colors.textLight} />
                 </TouchableOpacity>
               </View>
               <Text style={styles.nMsg}>{n.message}</Text>
@@ -161,7 +164,7 @@ export default function NotificationsScreen() {
                 <Switch
                   value={Boolean(prefs[k])}
                   onValueChange={(v) => handleTogglePref(k, v)}
-                  trackColor={{ false: COLORS.border, true: COLORS.brand }}
+                  trackColor={{ false: colors.border, true: colors.brand }}
                 />
               </View>
             ))}
@@ -172,59 +175,62 @@ export default function NotificationsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: COLORS.ivory },
-  scroll: { padding: 16, paddingBottom: 32, gap: 10 },
-  headerRow: { flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 4 },
-  backBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  title: { fontSize: 20, fontWeight: "800", color: COLORS.text },
-  sub: { fontSize: 11, color: COLORS.textMuted },
-  iconAction: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  emptyCard: {
-    backgroundColor: COLORS.surface,
-    borderRadius: 16,
-    padding: 28,
-    alignItems: "center",
-    gap: 8,
-  },
-  emptyText: { fontSize: 13, color: COLORS.textMuted },
-  card: {
-    backgroundColor: COLORS.surface,
-    borderRadius: 16,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    gap: 5,
-  },
-  unreadCard: { borderColor: COLORS.brand, backgroundColor: "#F8FAFF" },
-  rowBetween: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  nTitle: { flex: 1, fontSize: 14, fontWeight: "800", color: COLORS.text, paddingRight: 8 },
-  nMsg: { fontSize: 12, color: COLORS.textMuted, lineHeight: 17 },
-  nDate: { fontSize: 10, color: COLORS.textLight },
-  sectionTitle: { fontSize: 15, fontWeight: "800", color: COLORS.text, marginBottom: 4 },
-  prefRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    paddingVertical: 6,
-  },
-  prefLabel: { fontSize: 13, fontWeight: "600", color: COLORS.text },
-});
+const createStyles = (colors: AppThemeColors) =>
+  StyleSheet.create({
+    safe: { flex: 1, backgroundColor: colors.ivory },
+    scroll: { padding: 16, paddingBottom: 32, gap: 10 },
+    headerRow: { flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 4 },
+    backBtn: {
+      width: 38,
+      height: 38,
+      borderRadius: 12,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    title: { fontSize: 20, fontWeight: "800", color: colors.text },
+    sub: { fontSize: 11, color: colors.textMuted },
+    iconAction: {
+      width: 36,
+      height: 36,
+      borderRadius: 10,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    emptyCard: {
+      backgroundColor: colors.surface,
+      borderRadius: 16,
+      padding: 28,
+      alignItems: "center",
+      gap: 8,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    emptyText: { fontSize: 13, color: colors.textMuted },
+    card: {
+      backgroundColor: colors.surface,
+      borderRadius: 16,
+      padding: 14,
+      borderWidth: 1,
+      borderColor: colors.border,
+      gap: 5,
+    },
+    unreadCard: { borderColor: colors.brand, backgroundColor: colors.brandSoft },
+    rowBetween: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+    nTitle: { flex: 1, fontSize: 14, fontWeight: "800", color: colors.text, paddingRight: 8 },
+    nMsg: { fontSize: 12, color: colors.textMuted, lineHeight: 17 },
+    nDate: { fontSize: 10, color: colors.textLight },
+    sectionTitle: { fontSize: 15, fontWeight: "800", color: colors.text, marginBottom: 4 },
+    prefRow: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      alignItems: "center",
+      paddingVertical: 6,
+    },
+    prefLabel: { fontSize: 13, fontWeight: "600", color: colors.text },
+  });

@@ -15,23 +15,14 @@ interface ThemeContextValue {
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const [theme, setThemeState] = useState<Theme>("light");
-  const [mounted, setMounted] = useState(false);
+  // Default theme MUST be Dark for every new user
+  const [theme, setThemeState] = useState<Theme>("dark");
 
   useEffect(() => {
-    // 1. Check local storage
     const stored = localStorage.getItem("arthly_theme_preference");
-    if (stored === "dark" || stored === "light") {
-      setThemeState(stored);
-      applyThemeClass(stored);
-    } else {
-      // 2. Check system preference or default to light
-      const prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
-      const initial = prefersDark ? "dark" : "light";
-      setThemeState(initial);
-      applyThemeClass(initial);
-    }
-    setMounted(true);
+    const initial: Theme = stored === "light" ? "light" : "dark";
+    setThemeState(initial);
+    applyThemeClass(initial);
   }, []);
 
   const applyThemeClass = (t: Theme) => {
@@ -50,9 +41,8 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     localStorage.setItem("arthly_theme_preference", newTheme);
     applyThemeClass(newTheme);
 
-    // Sync to backend if logged in
     api.updateTheme({ theme: newTheme }).catch(() => {
-      // Silent fail if not logged in
+      // Silent fail when unauthenticated
     });
   };
 
@@ -60,9 +50,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     setTheme(theme === "dark" ? "light" : "dark");
   };
 
-  // Centralized logo management:
-  // When dark theme is active, use the dark logo.
-  // When light theme is active, use the light logo.
+  // Existing Dark Theme logo vs user-provided Light Theme logo
   const logoSrc = theme === "dark" ? "/logo-dark.png" : "/logo-light.png";
 
   return (
@@ -76,10 +64,10 @@ export function useTheme() {
   const ctx = useContext(ThemeContext);
   if (!ctx) {
     return {
-      theme: "light" as Theme,
+      theme: "dark" as Theme,
       setTheme: () => {},
       toggleTheme: () => {},
-      logoSrc: "/logo.png",
+      logoSrc: "/logo-dark.png",
     };
   }
   return ctx;

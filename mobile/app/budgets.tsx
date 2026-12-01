@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -14,11 +14,14 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { ApiError, mobileApi } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
-import { COLORS, formatCurrency, MONTH_NAMES } from "@/lib/format";
+import { AppThemeColors, useTheme } from "@/lib/theme-context";
+import { formatCurrency, MONTH_NAMES } from "@/lib/format";
 import { BudgetHistoryItem, BudgetItem, BudgetPeriodSummary, Category } from "@/types";
 
 export default function BudgetsScreen() {
   const { currencySymbol, currencyCode } = useAuth();
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
   const now = new Date();
   const [month, setMonth] = useState(now.getMonth() + 1);
@@ -106,7 +109,7 @@ export default function BudgetsScreen() {
       <ScrollView contentContainerStyle={styles.scroll}>
         <View style={styles.headerRow}>
           <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-            <Ionicons name="arrow-back" size={20} color={COLORS.text} />
+            <Ionicons name="arrow-back" size={20} color={colors.text} />
           </TouchableOpacity>
           <View style={{ flex: 1 }}>
             <Text style={styles.title}>Monthly Budgets</Text>
@@ -115,7 +118,7 @@ export default function BudgetsScreen() {
             </Text>
           </View>
           <TouchableOpacity onPress={handleCopyPrevious} style={styles.copyBtn}>
-            <Ionicons name="copy-outline" size={16} color={COLORS.brand} />
+            <Ionicons name="copy-outline" size={16} color={colors.brand} />
           </TouchableOpacity>
         </View>
 
@@ -152,6 +155,7 @@ export default function BudgetsScreen() {
             <TextInput
               style={styles.input}
               placeholder={`Limit (${currencySymbol})`}
+              placeholderTextColor={colors.textLight}
               keyboardType="numeric"
               value={limitAmount}
               onChangeText={setLimitAmount}
@@ -163,7 +167,7 @@ export default function BudgetsScreen() {
         </View>
 
         {loading && !summary ? (
-          <ActivityIndicator style={{ marginTop: 24 }} color={COLORS.brand} />
+          <ActivityIndicator style={{ marginTop: 24 }} color={colors.brand} />
         ) : (
           summary && (
             <>
@@ -172,6 +176,8 @@ export default function BudgetsScreen() {
                   item={summary.overall_budget}
                   currencySymbol={currencySymbol}
                   currencyCode={currencyCode}
+                  colors={colors}
+                  styles={styles}
                   onDelete={() => handleDelete(summary.overall_budget!)}
                 />
               )}
@@ -182,6 +188,8 @@ export default function BudgetsScreen() {
                   item={item}
                   currencySymbol={currencySymbol}
                   currencyCode={currencyCode}
+                  colors={colors}
+                  styles={styles}
                   onDelete={() => handleDelete(item)}
                 />
               ))}
@@ -213,19 +221,23 @@ function BudgetRowCard({
   item,
   currencySymbol,
   currencyCode,
+  colors,
+  styles,
   onDelete,
 }: {
   item: BudgetItem;
   currencySymbol: string;
   currencyCode: string;
+  colors: AppThemeColors;
+  styles: any;
   onDelete: () => void;
 }) {
   const barColor =
     item.alert_status === "EXCEEDED" || item.alert_status === "REACHED_100"
-      ? COLORS.rose
+      ? colors.rose
       : item.alert_status === "WARNING_80" || item.alert_status === "WARNING_90"
-      ? COLORS.amber
-      : COLORS.sage;
+      ? colors.amber
+      : colors.sage;
 
   return (
     <View style={styles.card}>
@@ -238,7 +250,7 @@ function BudgetRowCard({
             {item.utilization_percentage.toFixed(1)}%
           </Text>
           <TouchableOpacity onPress={onDelete}>
-            <Ionicons name="trash-outline" size={16} color={COLORS.rose} />
+            <Ionicons name="trash-outline" size={16} color={colors.rose} />
           </TouchableOpacity>
         </View>
       </View>
@@ -262,80 +274,82 @@ function BudgetRowCard({
   );
 }
 
-const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: COLORS.ivory },
-  scroll: { padding: 16, paddingBottom: 32, gap: 12 },
-  headerRow: { flexDirection: "row", alignItems: "center", gap: 10 },
-  backBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  title: { fontSize: 20, fontWeight: "800", color: COLORS.text },
-  sub: { fontSize: 11, color: COLORS.textMuted },
-  copyBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
-    backgroundColor: COLORS.brandSoft,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  card: {
-    backgroundColor: COLORS.surface,
-    borderRadius: 18,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    gap: 10,
-  },
-  cardTitle: { fontSize: 14, fontWeight: "800", color: COLORS.text },
-  chip: {
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 99,
-    backgroundColor: COLORS.ivory,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  chipActive: { backgroundColor: COLORS.brand, borderColor: COLORS.brand },
-  chipText: { fontSize: 12, fontWeight: "600", color: COLORS.text },
-  chipTextActive: { color: "#fff", fontWeight: "700" },
-  formRow: { flexDirection: "row", gap: 10 },
-  input: {
-    flex: 1,
-    backgroundColor: COLORS.ivory,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 14,
-  },
-  saveBtn: {
-    backgroundColor: COLORS.brand,
-    paddingHorizontal: 18,
-    borderRadius: 12,
-    justifyContent: "center",
-  },
-  saveBtnText: { color: "#fff", fontSize: 13, fontWeight: "700" },
-  rowBetween: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  pctText: { fontSize: 13, fontWeight: "800" },
-  track: { height: 8, backgroundColor: "#E2E8F0", borderRadius: 99, overflow: "hidden" },
-  fill: { height: "100%", borderRadius: 99 },
-  metaText: { fontSize: 11, color: COLORS.textMuted, fontWeight: "600" },
-  histRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    paddingVertical: 6,
-    borderTopWidth: 1,
-    borderTopColor: "#F1F5F9",
-  },
-  histLabel: { fontSize: 12, fontWeight: "700", color: COLORS.text },
-  histMeta: { fontSize: 12, color: COLORS.textMuted },
-});
+const createStyles = (colors: AppThemeColors) =>
+  StyleSheet.create({
+    safe: { flex: 1, backgroundColor: colors.ivory },
+    scroll: { padding: 16, paddingBottom: 32, gap: 12 },
+    headerRow: { flexDirection: "row", alignItems: "center", gap: 10 },
+    backBtn: {
+      width: 38,
+      height: 38,
+      borderRadius: 12,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    title: { fontSize: 20, fontWeight: "800", color: colors.text },
+    sub: { fontSize: 11, color: colors.textMuted },
+    copyBtn: {
+      width: 38,
+      height: 38,
+      borderRadius: 12,
+      backgroundColor: colors.brandSoft,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    card: {
+      backgroundColor: colors.surface,
+      borderRadius: 18,
+      padding: 16,
+      borderWidth: 1,
+      borderColor: colors.border,
+      gap: 10,
+    },
+    cardTitle: { fontSize: 14, fontWeight: "800", color: colors.text },
+    chip: {
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+      borderRadius: 99,
+      backgroundColor: colors.ivory,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    chipActive: { backgroundColor: colors.brand, borderColor: colors.brand },
+    chipText: { fontSize: 12, fontWeight: "600", color: colors.text },
+    chipTextActive: { color: "#fff", fontWeight: "700" },
+    formRow: { flexDirection: "row", gap: 10 },
+    input: {
+      flex: 1,
+      backgroundColor: colors.ivory,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 12,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      fontSize: 14,
+      color: colors.text,
+    },
+    saveBtn: {
+      backgroundColor: colors.brand,
+      paddingHorizontal: 18,
+      borderRadius: 12,
+      justifyContent: "center",
+    },
+    saveBtnText: { color: "#fff", fontSize: 13, fontWeight: "700" },
+    rowBetween: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+    pctText: { fontSize: 13, fontWeight: "800" },
+    track: { height: 8, backgroundColor: colors.surfaceAlt, borderRadius: 99, overflow: "hidden" },
+    fill: { height: "100%", borderRadius: 99 },
+    metaText: { fontSize: 11, color: colors.textMuted, fontWeight: "600" },
+    histRow: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      paddingVertical: 6,
+      borderTopWidth: 1,
+      borderTopColor: colors.divider,
+    },
+    histLabel: { fontSize: 12, fontWeight: "700", color: colors.text },
+    histMeta: { fontSize: 12, color: colors.textMuted },
+  });
