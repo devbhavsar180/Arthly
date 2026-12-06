@@ -46,10 +46,12 @@ class Settings(BaseSettings):
     MSG91_AUTH_KEY: str = ""
     MSG91_TEMPLATE_ID: str = ""
 
-    # Vision AI / OCR Settings for Payment Screenshot Extraction
-    GEMINI_API_KEY: str = ""
-    OPENAI_API_KEY: str = ""
+    # Internal Arthly OCR & AI Assistant Settings (100% Local / Zero External AI APIs)
     OCR_SPACE_API_KEY: str = ""
+    AI_RATE_LIMIT_PER_MINUTE: int = 30
+    AI_MAX_HISTORY_TURNS: int = 10
+    AI_RETENTION_DAYS: int = 90
+    AI_ENABLE_ML_ENGINE: bool = True
 
     # Optional Admin Bootstrap (set via environment variables in deployment)
     ADMIN_BOOTSTRAP_EMAIL: str = ""

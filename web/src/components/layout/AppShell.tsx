@@ -59,6 +59,7 @@ const NAV_GROUPS = [
   {
     title: "Insights & Account",
     items: [
+      { href: "/ai-assistant", label: "Arthly AI", icon: Sparkles },
       { href: "/reports", label: "Analytics & Reports", icon: FileBarChart2 },
       { href: "/notifications", label: "Notifications", icon: Bell },
       { href: "/settings", label: "Profile & Settings", icon: Settings },
@@ -308,6 +309,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
           {children}
         </main>
+
+        {pathname !== "/ai-assistant" && (
+          <Link
+            href="/ai-assistant"
+            aria-label="Open Arthly AI Assistant"
+            className="fixed bottom-6 right-6 z-40 inline-flex items-center gap-2 px-4 py-3 rounded-full bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold shadow-lg shadow-brand-600/30 ring-4 ring-brand-500/20 transition"
+          >
+            <Sparkles className="w-4 h-4" />
+            <span className="hidden sm:inline">Arthly AI</span>
+          </Link>
+        )}
       </div>
     </div>
   );

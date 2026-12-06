@@ -19,6 +19,7 @@ from app.schemas.transaction import (
     TransactionUpdate,
 )
 from app.services.analytics import serialize_transaction
+from app.services.ai.ml_intelligence import MlIntelligenceService
 from app.services.notification_service import check_unusual_spending, evaluate_budgets_for_user
 
 router = APIRouter(prefix="/transactions", tags=["Transactions"])
@@ -162,6 +163,7 @@ def create_transaction(
         evaluate_budgets_for_user(db, current_user.id, tx.transaction_date.month, tx.transaction_date.year)
         check_unusual_spending(db, tx)
     db.commit()
+    MlIntelligenceService.invalidate_cache(current_user.id)
     return serialize_transaction(tx)
 
 
@@ -240,6 +242,7 @@ def update_transaction(
     if tx.transaction_type == "EXPENSE":
         evaluate_budgets_for_user(db, current_user.id, tx.transaction_date.month, tx.transaction_date.year)
     db.commit()
+    MlIntelligenceService.invalidate_cache(current_user.id)
     return serialize_transaction(tx)
 
 
@@ -259,4 +262,5 @@ def delete_transaction(
 
     db.delete(tx)
     db.commit()
+    MlIntelligenceService.invalidate_cache(current_user.id)
     return {"message": "Transaction deleted successfully."}

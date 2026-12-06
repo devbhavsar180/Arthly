@@ -109,6 +109,7 @@ function RootNavigator() {
         <Stack.Screen name="budgets" />
         <Stack.Screen name="notifications" />
         <Stack.Screen name="admin" />
+        <Stack.Screen name="ai-assistant" options={{ presentation: "modal" }} />
       </Stack>
     </>
   );

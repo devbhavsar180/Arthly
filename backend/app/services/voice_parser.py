@@ -258,6 +258,18 @@ EXPENSE_ACTION_KEYWORDS = [
 ]
 
 
+def _normalize_indic_digits(text: str) -> str:
+    """Convert Gujarati and Devanagari Unicode digits to ASCII digits."""
+    trans = str.maketrans("૦૧૨૩૪૫૬૭૮૯०१२३४५६७८९", "01234567890123456789")
+    return text.translate(trans)
+
+
+def _kw_match(kw: str, text_lower: str) -> bool:
+    if kw.isascii():
+        return bool(re.search(r"\b" + re.escape(kw) + r"\b", text_lower))
+    return kw in text_lower
+
+
 class VoiceParserService:
     @staticmethod
     def detect_language(text: str) -> str:
@@ -311,8 +323,9 @@ class VoiceParserService:
     @staticmethod
     def extract_amount(segment: str) -> Decimal | None:
         """Extract monetary amount in INR from text."""
-        # Clean commas in numbers like 40,000 -> 40000
-        cleaned = re.sub(r"(\d+),(\d+)", r"\1\2", segment)
+        # Normalize Gujarati/Hindi numerals & commas (e.g. 40,000 -> 40000)
+        normalized = _normalize_indic_digits(segment)
+        cleaned = re.sub(r"(\d+),(\d+)", r"\1\2", normalized)
 
         # Match direct numeric values, e.g. "150", "40000", "500.50", "150/-", "₹150", "150rs", "150 rupiya"
         # Look for numbers near currency indicators first
@@ -399,7 +412,7 @@ class VoiceParserService:
         # Determine transaction type (INCOME vs EXPENSE)
         is_income = False
         for inc_kw in INCOME_ACTION_KEYWORDS:
-            if re.search(r"\b" + re.escape(inc_kw) + r"\b", seg_lower):
+            if _kw_match(inc_kw, seg_lower):
                 is_income = True
                 break
 
@@ -410,7 +423,7 @@ class VoiceParserService:
 
         for mapping in CATEGORY_MAPPINGS:
             for kw in mapping["keywords"]:
-                if re.search(r"\b" + re.escape(kw) + r"\b", seg_lower):
+                if _kw_match(kw, seg_lower):
                     matched_cat = mapping["category"]
                     matched_title = mapping["title"]
                     matched_type = mapping["type"]

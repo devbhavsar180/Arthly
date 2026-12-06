@@ -1,3 +1,17 @@
+from app.models.ai_assistant import (
+    AiActionDraft,
+    AiConversation,
+    AiLearningFeedback,
+    AiMessage,
+    AiUserMemory,
+)
+from app.models.ai_assistant import (
+    AiActionDraft,
+    AiConversation,
+    AiLearningFeedback,
+    AiMessage,
+    AiUserMemory,
+)
 from app.models.category import Category
 from app.models.finance_plus import (
     AdminActivityLog,
@@ -48,4 +62,9 @@ __all__ = [
     "AppConfig",
     "AdminActivityLog",
     "SystemActivityLog",
+    "AiConversation",
+    "AiMessage",
+    "AiUserMemory",
+    "AiLearningFeedback",
+    "AiActionDraft",
 ]

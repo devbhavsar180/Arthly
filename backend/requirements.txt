@@ -14,5 +14,9 @@ pypdf>=5.0.0
 reportlab==4.2.5
 matplotlib==3.10.0
 Pillow==11.0.0
+numpy>=2.0.0
+scikit-learn==1.6.1
+numpy>=2.0.0
+scikit-learn==1.6.1
 pytest==8.3.4
 httpx==0.28.1

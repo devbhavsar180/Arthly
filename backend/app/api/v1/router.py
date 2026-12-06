@@ -2,6 +2,7 @@ from fastapi import APIRouter
 
 from app.api.v1 import (
     admin,
+    ai,
     auth,
     budgets,
     categories,
@@ -30,3 +31,4 @@ api_router.include_router(settings.router)
 api_router.include_router(voice.router)
 api_router.include_router(reconciliation.router)
 api_router.include_router(admin.router)
+api_router.include_router(ai.router)

@@ -168,78 +168,6 @@ def _run_ocr_space_api(image_bytes: bytes, filename: str, api_key: str) -> str |
     return None
 
 
-def _run_gemini_vision(image_bytes: bytes, mime_type: str, api_key: str) -> dict[str, Any] | None:
-    prompt = (
-        "Analyze this UPI / bank payment screenshot (Google Pay, PhonePe, Paytm, etc.) and return ONLY valid JSON "
-        "with keys: amount (number or null), transaction_date (YYYY-MM-DD or null), merchant_name (string or null), "
-        "transaction_id (string or null), payment_app (string), payment_description (string), "
-        "category (one of: Food, Travel, Shopping, Groceries, Entertainment, Bills, Healthcare, Education, Others), "
-        "raw_ocr_text (string), confidence (number 0 to 1). Do not guess numbers not visible on screen."
-    )
-    b64 = base64.b64encode(image_bytes).decode("ascii")
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={api_key}"
-    payload = {
-        "contents": [
-            {
-                "parts": [
-                    {"text": prompt},
-                    {"inline_data": {"mime_type": mime_type or "image/png", "data": b64}},
-                ]
-            }
-        ],
-        "generationConfig": {"responseMimeType": "application/json"},
-    }
-    try:
-        with httpx.Client(timeout=25.0) as client:
-            resp = client.post(url, json=payload)
-        if resp.status_code == 200:
-            body = resp.json()
-            text = body["candidates"][0]["content"]["parts"][0]["text"]
-            return json.loads(text)
-    except Exception:
-        return None
-    return None
-
-
-def _run_openai_vision(image_bytes: bytes, mime_type: str, api_key: str) -> dict[str, Any] | None:
-    prompt = (
-        "Extract payment transaction details from this UPI payment screenshot and return ONLY valid JSON: "
-        "{amount: number|null, transaction_date: YYYY-MM-DD|null, merchant_name: string|null, "
-        "transaction_id: string|null, payment_app: string, payment_description: string, "
-        "category: 'Food'|'Travel'|'Shopping'|'Groceries'|'Entertainment'|'Bills'|'Healthcare'|'Education'|'Others', "
-        "raw_ocr_text: string, confidence: number}."
-    )
-    b64 = base64.b64encode(image_bytes).decode("ascii")
-    try:
-        with httpx.Client(timeout=25.0) as client:
-            resp = client.post(
-                "https://api.openai.com/v1/chat/completions",
-                headers={"Authorization": f"Bearer {api_key}"},
-                json={
-                    "model": "gpt-4o-mini",
-                    "response_format": {"type": "json_object"},
-                    "messages": [
-                        {
-                            "role": "user",
-                            "content": [
-                                {"type": "text", "text": prompt},
-                                {
-                                    "type": "image_url",
-                                    "image_url": {"url": f"data:{mime_type or 'image/png'};base64,{b64}"},
-                                },
-                            ],
-                        }
-                    ],
-                },
-            )
-        if resp.status_code == 200:
-            content = resp.json()["choices"][0]["message"]["content"]
-            return json.loads(content)
-    except Exception:
-        return None
-    return None
-
-
 def parse_upi_ocr_text(raw_text: str, filename: str = "") -> dict[str, Any]:
     """Extract structured payment fields from raw UPI / GPay / PhonePe / Paytm receipt text."""
     text = (raw_text or "").strip()
@@ -379,56 +307,22 @@ def analyze_screenshot_and_check_duplicates(
     except Exception:
         raise ValueError("Uploaded file is not a valid image (PNG, JPG, WEBP supported).")
 
-    extracted: dict[str, Any] | None = None
-    vision_raw: dict[str, Any] | None = None
+    ocr_chunks = []
+    if client_ocr_text and client_ocr_text.strip():
+        ocr_chunks.append(client_ocr_text.strip())
+    if settings.OCR_SPACE_API_KEY:
+        api_text = _run_ocr_space_api(image_bytes, filename, settings.OCR_SPACE_API_KEY)
+        if api_text:
+            ocr_chunks.append(api_text)
+    local_tess = _run_local_tesseract(image_bytes)
+    if local_tess:
+        ocr_chunks.append(local_tess)
+    png_meta = _extract_png_text_metadata(image_bytes)
+    if png_meta:
+        ocr_chunks.append(png_meta)
 
-    if settings.GEMINI_API_KEY:
-        vision_raw = _run_gemini_vision(image_bytes, mime_type, settings.GEMINI_API_KEY)
-    elif settings.OPENAI_API_KEY:
-        vision_raw = _run_openai_vision(image_bytes, mime_type, settings.OPENAI_API_KEY)
-
-    if vision_raw:
-        parsed_date = None
-        if vision_raw.get("transaction_date"):
-            try:
-                parsed_date = date.fromisoformat(str(vision_raw["transaction_date"])[:10])
-            except ValueError:
-                parsed_date = None
-
-        raw_cat = str(vision_raw.get("category") or "Others")
-        if raw_cat not in SCREENSHOT_CATEGORIES:
-            raw_cat = classify_category(str(vision_raw.get("merchant_name") or ""), raw_cat)
-
-        extracted = {
-            "amount": float(vision_raw["amount"]) if vision_raw.get("amount") else None,
-            "transaction_date": parsed_date or date.today(),
-            "date_was_extracted": parsed_date is not None,
-            "merchant_name": vision_raw.get("merchant_name"),
-            "transaction_id": vision_raw.get("transaction_id"),
-            "payment_app": vision_raw.get("payment_app") or "UPI",
-            "payment_description": vision_raw.get("payment_description")
-            or f"Paid via {vision_raw.get('payment_app') or 'UPI'}",
-            "category": raw_cat,
-            "raw_ocr_text": vision_raw.get("raw_ocr_text") or "",
-            "confidence": float(vision_raw.get("confidence") or 0.85),
-        }
-    else:
-        ocr_chunks = []
-        if client_ocr_text and client_ocr_text.strip():
-            ocr_chunks.append(client_ocr_text.strip())
-        if settings.OCR_SPACE_API_KEY:
-            api_text = _run_ocr_space_api(image_bytes, filename, settings.OCR_SPACE_API_KEY)
-            if api_text:
-                ocr_chunks.append(api_text)
-        local_tess = _run_local_tesseract(image_bytes)
-        if local_tess:
-            ocr_chunks.append(local_tess)
-        png_meta = _extract_png_text_metadata(image_bytes)
-        if png_meta:
-            ocr_chunks.append(png_meta)
-
-        combined_text = "\n".join(ocr_chunks).strip()
-        extracted = parse_upi_ocr_text(combined_text, filename=filename)
+    combined_text = "\n".join(ocr_chunks).strip()
+    extracted = parse_upi_ocr_text(combined_text, filename=filename)
 
     # Duplicate detection
     is_duplicate = False

@@ -556,4 +556,86 @@ export const api = {
     request<AdminBudgetRecordOut[]>(`/admin/records/budgets${buildQuery(params || {})}`),
   adminDeleteBudget: (budgetId: string) =>
     request<{ message: string }>(`/admin/records/budgets/${budgetId}`, { method: "DELETE" }),
+
+  // Internal Arthly AI Assistant APIs
+  aiChat: (body: {
+    message: string;
+    conversation_id?: string | null;
+    language?: "auto" | "en" | "gu" | "hi";
+    source?: "text" | "voice";
+  }) =>
+    request<import("@/types").AiChatResponse>("/ai/chat", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  aiVoiceParse: (body: {
+    message: string;
+    conversation_id?: string | null;
+    language?: "auto" | "en" | "gu" | "hi";
+  }) =>
+    request<import("@/types").AiChatResponse>("/ai/voice/parse", {
+      method: "POST",
+      body: JSON.stringify({ ...body, source: "voice" }),
+    }),
+  aiConfirmExpense: (body: {
+    draft_id?: string | null;
+    idempotency_key?: string | null;
+    transaction_type: TransactionType;
+    title: string;
+    amount: number;
+    category_id?: string | null;
+    category_name?: string | null;
+    payment_mode?: string;
+    transaction_date: string;
+    notes?: string | null;
+    original_text?: string | null;
+  }) =>
+    request<import("@/types").AiExpenseConfirmResponse>("/ai/expense/confirm", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  aiCancelDraft: (draftId: string) =>
+    request<{ status: string; draft_id: string }>(`/ai/expense/cancel/${draftId}`, {
+      method: "POST",
+    }),
+  aiHistory: (params?: { conversation_id?: string; limit?: number; offset?: number }) =>
+    request<import("@/types").AiHistoryResponse>(`/ai/history${buildQuery(params || {})}`),
+  aiClearHistory: (conversation_id?: string) =>
+    request<{ message: string }>(`/ai/history${buildQuery(conversation_id ? { conversation_id } : {})}`, {
+      method: "DELETE",
+    }),
+  aiInsights: () => request<import("@/types").AiInsightsResponse>("/ai/insights"),
+  aiListMemory: () => request<import("@/types").AiMemoryItem[]>("/ai/memory"),
+  aiUpsertMemory: (body: {
+    memory_key: string;
+    memory_value: string;
+    category?: "PREFERENCE" | "CATEGORY_RULE" | "GOAL" | "PATTERN";
+  }) =>
+    request<import("@/types").AiMemoryItem>("/ai/memory", {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  aiEditMemory: (
+    memoryId: string,
+    body: { memory_value: string; category?: "PREFERENCE" | "CATEGORY_RULE" | "GOAL" | "PATTERN" }
+  ) =>
+    request<import("@/types").AiMemoryItem>(`/ai/memory/${memoryId}`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  aiDeleteMemory: (memoryId: string) =>
+    request<{ message: string }>(`/ai/memory/${memoryId}`, { method: "DELETE" }),
+  aiFeedback: (message_id: string, feedback: "UP" | "DOWN") =>
+    request<{ status: string }>("/ai/feedback", {
+      method: "POST",
+      body: JSON.stringify({ message_id, feedback }),
+    }),
+  aiPredictCategory: (description: string, transaction_type: TransactionType = "EXPENSE") =>
+    request<{ category_name: string; category_id?: string | null; confidence: number; source: string }>(
+      "/ai/categorize",
+      {
+        method: "POST",
+        body: JSON.stringify({ description, transaction_type }),
+      }
+    ),
 };

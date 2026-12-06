@@ -7,7 +7,7 @@ import com.facebook.react.uimanager.ViewManager
 
 class ShareIntentPackage : ReactPackage {
   override fun createNativeModules(reactContext: ReactApplicationContext): List<NativeModule> {
-    return listOf(ShareIntentModule(reactContext))
+    return listOf(ShareIntentModule(reactContext), ArthlySpeechModule(reactContext))
   }
 
   override fun createViewManagers(reactContext: ReactApplicationContext): List<ViewManager<*, *>> {
