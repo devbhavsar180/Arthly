@@ -442,6 +442,10 @@ export interface ScreenshotAnalyzeResponse {
   requires_attention: boolean;
   date_was_extracted: boolean;
   available_categories: string[];
+  payment_status?: string;
+  auto_saved?: boolean;
+  auto_save_reason?: string | null;
+  saved_transaction_id?: string | null;
 }
 
 export interface EnhancedAnalyticsResponse {
@@ -607,6 +611,8 @@ export interface AiTransactionDraft {
   draft_id: string;
   idempotency_key: string;
   status: "PENDING" | "CONFIRMED" | "CANCELLED";
+  action_kind?: "CREATE_TRANSACTION" | "DELETE_TRANSACTION";
+  target_transaction_id?: string | null;
   transaction_type: TransactionType;
   title: string;
   amount: number;
@@ -620,6 +626,18 @@ export interface AiTransactionDraft {
   ambiguities: string[];
 }
 
+export interface AiClientAction {
+  action_type: "NAVIGATE" | "DOWNLOAD_REPORT";
+  label: string;
+  mobile_route?: string | null;
+  web_route?: string | null;
+  params?: Record<string, any>;
+  report_format?: "pdf" | "excel" | "csv" | null;
+  report_kind?: "summary" | "expense" | "income" | null;
+  download_endpoint?: string | null;
+  filename?: string | null;
+}
+
 export interface AiChatResponse {
   conversation_id: string;
   message_id: string;
@@ -631,6 +649,7 @@ export interface AiChatResponse {
   charts: AiChartPayload[];
   table?: AiTablePayload | null;
   action_draft?: AiTransactionDraft | null;
+  client_action?: AiClientAction | null;
   suggestions: string[];
   warnings: string[];
   created_at: string;
@@ -648,6 +667,7 @@ export interface AiHistoryMessage {
     charts?: AiChartPayload[];
     table?: AiTablePayload | null;
     action_draft?: AiTransactionDraft | null;
+    client_action?: AiClientAction | null;
     suggestions?: string[];
     warnings?: string[];
     spoken_reply?: string;

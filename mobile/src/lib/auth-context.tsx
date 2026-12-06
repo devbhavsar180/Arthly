@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { NativeModules, Platform } from "react-native";
 import { clearTokens, getAccessToken, mobileApi, storeTokens } from "@/lib/api";
 import { User } from "@/types";
 
@@ -93,6 +94,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // ignore offline
     } finally {
+      if (Platform.OS === "android") {
+        try {
+          NativeModules.ArthlyNotificationModule?.clearSession?.();
+        } catch {}
+      }
       await clearTokens();
       setUser(null);
     }

@@ -227,6 +227,10 @@ class ScreenshotAnalyzeResponse(BaseModel):
     requires_attention: bool
     date_was_extracted: bool
     available_categories: list[str]
+    payment_status: str = "UNKNOWN"
+    auto_saved: bool = False
+    auto_save_reason: str | None = None
+    saved_transaction_id: str | None = None
 
 
 class ScreenshotConfirmRequest(BaseModel):

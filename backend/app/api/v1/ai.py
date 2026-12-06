@@ -57,6 +57,7 @@ def ai_chat(
         conversation_id=payload.conversation_id,
         language=payload.language,
         source=payload.source,
+        auto_execute=payload.auto_execute,
     )
 
 
@@ -75,6 +76,7 @@ def ai_voice_parse(
         conversation_id=payload.conversation_id,
         language=payload.language,
         source="voice",
+        auto_execute=payload.auto_execute,
     )
 
 
@@ -286,6 +288,81 @@ def ai_cancel_draft(
         draft.status = "CANCELLED"
         db.commit()
     return {"status": draft.status, "draft_id": draft.id}
+
+
+@router.post("/action/confirm/{draft_id}")
+def ai_confirm_action_draft(
+    draft_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Confirm non-create action drafts such as explicit transaction deletion."""
+    draft = (
+        db.query(AiActionDraft)
+        .filter(AiActionDraft.id == draft_id, AiActionDraft.user_id == current_user.id)
+        .first()
+    )
+    if not draft:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Action draft not found.")
+    if draft.status == "CONFIRMED":
+        return {"status": "CONFIRMED", "already_confirmed": True, "message": "Action was already completed."}
+    if draft.status != "PENDING":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Action draft was cancelled.")
+
+    payload = draft.draft_payload or {}
+    if payload.get("action_kind") != "DELETE_TRANSACTION":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Unsupported action draft kind.")
+
+    tx_id = payload.get("target_transaction_id")
+    tx = (
+        db.query(Transaction)
+        .filter(Transaction.id == tx_id, Transaction.user_id == current_user.id)
+        .first()
+    )
+    if not tx:
+        draft.status = "CANCELLED"
+        db.commit()
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Target transaction no longer exists.")
+
+    tx_title = tx.title
+    tx_amt = float(tx.amount)
+    db.delete(tx)
+    draft.status = "CONFIRMED"
+    db.commit()
+    MlIntelligenceService.invalidate_cache(current_user.id)
+    sym = current_user.settings.currency_symbol if current_user.settings else "₹"
+    return {
+        "status": "CONFIRMED",
+        "already_confirmed": False,
+        "message": f"Deleted transaction '{tx_title}' ({sym}{tx_amt:,.2f}).",
+    }
+
+
+@router.post("/action/undo/{draft_id}")
+def ai_undo_confirmed_transaction(
+    draft_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Undo a recently auto-saved AI transaction belonging to current_user."""
+    draft = (
+        db.query(AiActionDraft)
+        .filter(AiActionDraft.id == draft_id, AiActionDraft.user_id == current_user.id)
+        .first()
+    )
+    if not draft or not draft.created_transaction_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Saved AI transaction not found.")
+    tx = (
+        db.query(Transaction)
+        .filter(Transaction.id == draft.created_transaction_id, Transaction.user_id == current_user.id)
+        .first()
+    )
+    if tx:
+        db.delete(tx)
+    draft.status = "CANCELLED"
+    db.commit()
+    MlIntelligenceService.invalidate_cache(current_user.id)
+    return {"status": "CANCELLED", "message": "Transaction undone and removed."}
 
 
 @router.get("/history", response_model=AiHistoryResponse)

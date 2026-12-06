@@ -1,8 +1,11 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   Brain,
+  Download,
+  ExternalLink,
   Mic,
   MicOff,
   RefreshCw,
@@ -23,6 +26,7 @@ import { useAuth } from "@/lib/auth-context";
 import { formatCurrency } from "@/lib/format";
 import {
   AiChartPayload,
+  AiClientAction,
   AiInsightsResponse,
   AiMemoryItem,
   AiSummaryCard,
@@ -41,6 +45,7 @@ interface UiMessage {
   charts?: AiChartPayload[];
   table?: AiTablePayload | null;
   action_draft?: AiTransactionDraft | null;
+  client_action?: AiClientAction | null;
   suggestions?: string[];
   warnings?: string[];
   feedback?: "UP" | "DOWN" | null;
@@ -59,6 +64,7 @@ const STARTER_PROMPTS = [
 ];
 
 export default function AiAssistantPage() {
+  const router = useRouter();
   const { currencySymbol, currencyCode } = useAuth();
   const fmt = (v: number) => formatCurrency(v, currencySymbol, currencyCode);
 
@@ -112,6 +118,7 @@ export default function AiAssistantPage() {
             charts: m.structured_payload?.charts || [],
             table: m.structured_payload?.table || null,
             action_draft: m.structured_payload?.action_draft || null,
+            client_action: m.structured_payload?.client_action || null,
             suggestions: m.structured_payload?.suggestions || [],
             warnings: m.structured_payload?.warnings || [],
             feedback: m.feedback || null,
@@ -142,6 +149,24 @@ export default function AiAssistantPage() {
     if (tab === "memory") loadMemories();
   }, [tab, loadInsights, loadMemories]);
 
+  const executeClientAction = useCallback(
+    async (action: AiClientAction) => {
+      try {
+        if (action.action_type === "DOWNLOAD_REPORT" && action.download_endpoint) {
+          await api.downloadReportPath(
+            action.download_endpoint,
+            action.filename || `arthly_report_${Date.now()}.pdf`
+          );
+        } else if (action.action_type === "NAVIGATE" && action.web_route) {
+          setTimeout(() => router.push(action.web_route!), 450);
+        }
+      } catch (err) {
+        setSpeechNotice(err instanceof ApiError ? err.message : "Could not complete requested action.");
+      }
+    },
+    [router]
+  );
+
   const sendMessage = async (override?: string, source: "text" | "voice" = "text") => {
     const clean = (override ?? inputText).trim();
     if (!clean || sending) return;
@@ -157,8 +182,18 @@ export default function AiAssistantPage() {
     try {
       const res =
         source === "voice"
-          ? await api.aiVoiceParse({ message: clean, conversation_id: conversationId, language })
-          : await api.aiChat({ message: clean, conversation_id: conversationId, language });
+          ? await api.aiVoiceParse({
+              message: clean,
+              conversation_id: conversationId,
+              language,
+              auto_execute: true,
+            })
+          : await api.aiChat({
+              message: clean,
+              conversation_id: conversationId,
+              language,
+              auto_execute: false,
+            });
       setConversationId(res.conversation_id);
       setMessages((prev) => [
         ...prev,
@@ -172,6 +207,7 @@ export default function AiAssistantPage() {
           charts: res.charts,
           table: res.table,
           action_draft: res.action_draft,
+          client_action: res.client_action,
           suggestions: res.suggestions,
           warnings: res.warnings,
           feedback: null,
@@ -179,6 +215,9 @@ export default function AiAssistantPage() {
       ]);
       if (autoSpeak && res.spoken_reply) {
         speak(res.spoken_reply, res.language);
+      }
+      if (res.client_action) {
+        await executeClientAction(res.client_action);
       }
     } catch (err) {
       setMessages((prev) => [
@@ -448,6 +487,21 @@ export default function AiAssistantPage() {
                             ])
                           }
                         />
+                      )}
+
+                      {m.client_action && (
+                        <button
+                          type="button"
+                          onClick={() => executeClientAction(m.client_action!)}
+                          className="mt-2 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold shadow-xs transition"
+                        >
+                          {m.client_action.action_type === "DOWNLOAD_REPORT" ? (
+                            <Download className="w-3.5 h-3.5" />
+                          ) : (
+                            <ExternalLink className="w-3.5 h-3.5" />
+                          )}
+                          {m.client_action.label}
+                        </button>
                       )}
 
                       {m.failedText && (

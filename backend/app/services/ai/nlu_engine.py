@@ -9,11 +9,14 @@ from sqlalchemy.orm import Session
 
 from app.models.ai_assistant import AiActionDraft, AiConversation, AiMessage
 from app.models.category import Category
+from app.models.finance_plus import Budget
+from app.models.transaction import Transaction
 from app.models.user import User
 from app.schemas.ai import (
     AiChartDatum,
     AiChartPayload,
     AiChatResponse,
+    AiClientAction,
     AiSummaryCard,
     AiTablePayload,
     AiTransactionDraftOut,
@@ -23,9 +26,11 @@ from app.services.ai.finance_intelligence import (
     extract_months_and_periods,
     fmt_money,
     month_bounds,
+    shift_months,
 )
 from app.services.ai.memory_and_rate_limit import AiMemoryService
 from app.services.ai.ml_intelligence import MlIntelligenceService
+from app.services.notification_service import check_unusual_spending, evaluate_budgets_for_user
 from app.services.voice_parser import VoiceParserService
 
 # Curated multi-language intent training exemplars for lightweight internal TF-IDF NLU
@@ -88,6 +93,16 @@ _EXEMPLAR_MATRIX = _VECTORIZER.fit_transform([x[0] for x in _INTENT_EXEMPLARS])
 def _detect_prompt_injection(text: str) -> bool:
     lower = text.lower()
     return any(pat in lower for pat in _INJECTION_PATTERNS)
+
+
+def _is_transfer_request(text: str) -> bool:
+    lower = text.lower()
+    return bool(
+        re.search(
+            r"\b(transfer\s+(?:₹|rs\.?|inr|\d+|money)|send\s+money\s+to|upi\s+transfer|wire\s+money|pay\s+[a-z]+\s+bank)\b",
+            lower,
+        )
+    )
 
 
 def _extract_target_amount_and_months(text: str) -> tuple[float | None, int | None]:
@@ -169,11 +184,51 @@ def _looks_like_transaction_command(text: str) -> bool:
 def _classify_intent(text: str, user_categories: list[Category], recent_history: list[AiMessage]) -> str:
     lower = text.lower().strip()
 
+    if _is_transfer_request(text):
+        return "TRANSFER_BLOCKED"
+
+    if any(k in lower for k in ["delete the last expense", "delete last expense", "remove last expense", "delete my last transaction", "delete last transaction"]):
+        return "DELETE_LAST_EXPENSE"
+
+    if any(k in lower for k in ["change my last expense", "change last expense", "update last expense category", "change last category"]):
+        return "EDIT_LAST_CATEGORY"
+
+    if any(k in lower for k in ["set monthly budget", "set budget to", "monthly budget to", "update monthly budget"]):
+        return "SET_BUDGET"
+
+    if any(k in lower for k in ["download", "export", "generate pdf"]) and any(
+        k in lower for k in ["report", "excel", "csv", "pdf", "transactions", "expenses", "savings", "income"]
+    ):
+        return "DOWNLOAD_REPORT"
+
+    if any(k in lower for k in ["open my dashboard", "open dashboard", "go to dashboard", "show my savings goals", "open savings", "open budgets", "open notifications", "open reports"]):
+        return "NAVIGATE_SCREEN"
+
+    if any(k in lower for k in ["read my expense summary", "read expense summary", "read my summary", "speak summary"]):
+        return "READ_SUMMARY"
+
     if _looks_like_transaction_command(text):
         return "ADD_TRANSACTION"
 
     if any(k in lower for k in ["remember ", "what do you remember", "my memory", "prefer gujarati", "prefer hindi", "prefer english"]):
         return "MEMORY_COMMAND"
+
+    if re.search(r"\blast\s+\d{1,2}\s+(transactions?|expenses?|incomes?)\b", lower) or any(
+        k in lower for k in ["recent transactions", "show my food expenses", "show my travel expenses", "show my shopping expenses", "show expenses list"]
+    ):
+        return "RECENT_TRANSACTIONS"
+
+    if any(k in lower for k in ["why are my expenses higher", "why did my expenses increase", "why spending is high", "why expenses higher"]):
+        return "WHY_HIGHER_SPEND"
+
+    if "can i save" in lower:
+        return "CAN_I_SAVE_TARGET"
+
+    if any(k in lower for k in ["money is left", "left from my income", "remaining balance", "balance left"]):
+        return "REMAINING_BALANCE"
+
+    if any(k in lower for k in ["salary did i receive", "how much salary", "income this month", "did i earn", "total salary"]):
+        return "INCOME_QUERY"
 
     if any(k in lower for k in ["compare both", "compare them", "compare the two", "બંને સરખાવો"]):
         return "COMPARE_PERIODS"
@@ -182,11 +237,14 @@ def _classify_intent(text: str, user_categories: list[Category], recent_history:
         # Check if comparing a single category over time ("compare my food expenses this year")
         cat_kw = _extract_category_keyword(text, user_categories)
         periods = extract_months_and_periods(text)
-        if cat_kw and len(periods) < 2:
+        has_it = bool(re.search(r"\b(it|that category|this category)\b", lower))
+        if has_it and len(periods) <= 1:
+            return "COMPARE_PERIODS"
+        if cat_kw and len(periods) < 2 and "last month" not in lower:
             return "CATEGORY_SPEND"
         return "COMPARE_PERIODS"
 
-    if any(k in lower for k in ["breakdown", "where am i spending the most", "highest spending", "biggest expense", "top categories"]):
+    if any(k in lower for k in ["breakdown", "where am i spending the most", "highest spending", "which category was highest", "which category has the highest", "biggest expense", "top categories"]):
         return "CATEGORY_BREAKDOWN"
 
     if any(k in lower for k in ["help me save", "lakh in", "goal", "target"]):
@@ -199,6 +257,8 @@ def _classify_intent(text: str, user_categories: list[Category], recent_history:
         return "SAVINGS_QUERY"
 
     if any(k in lower for k in ["predict", "forecast", "estimate", "reach by end", "end of month"]):
+        if "next month" in lower or "આગલા મહિને" in text or "agla mahine" in lower:
+            return "FORECAST_NEXT_MONTH"
         return "FORECAST_SPEND"
 
     if any(k in lower for k in ["unusual", "anomaly", "spike", "abnormal", "strange"]):
@@ -391,6 +451,7 @@ class ArthlyAiEngine:
         conversation_id: str | None = None,
         language: str = "auto",
         source: str = "text",
+        auto_execute: bool = False,
     ) -> AiChatResponse:
         sym = user.settings.currency_symbol if user.settings else "₹"
         clean_msg = message_text.strip()
@@ -460,10 +521,13 @@ class ArthlyAiEngine:
         cat_kw = _extract_category_keyword(clean_msg, user_cats)
         today = date.today()
 
-        # Extract recent periods tracked in conversation metadata for follow-up context
+        # Extract recent periods & category tracked in conversation metadata for follow-up context
         context_periods: list[dict[str, Any]] = []
+        context_category: str | None = None
         for prev in recent_history:
             meta = prev.tool_calls_meta or {}
+            if meta.get("category"):
+                context_category = str(meta["category"])
             p_info = meta.get("period")
             if p_info and p_info.get("start") and p_info.get("end"):
                 try:
@@ -483,11 +547,20 @@ class ArthlyAiEngine:
         charts: list[AiChartPayload] = []
         table: AiTablePayload | None = None
         action_draft: AiTransactionDraftOut | None = None
+        client_action: AiClientAction | None = None
         suggestions: list[str] = []
         warnings: list[str] = []
         tool_meta: dict[str, Any] = {"engine": "arthly_internal_ai"}
 
-        if intent == "ADD_TRANSACTION":
+        if intent == "TRANSFER_BLOCKED":
+            reply = (
+                "For your financial safety, Arthly never sends money or executes real bank/UPI transfers. "
+                "If you already paid via GPay or PhonePe, you can share the receipt screenshot or log it as an expense."
+            )
+            spoken_reply = reply
+            suggestions = ["Add 250 food expense today", "Show my expenses this month"]
+
+        elif intent == "ADD_TRANSACTION":
             draft, parse_warnings = cls.parse_expense_or_income(
                 db=db, user=user, raw_text=clean_msg, language=eff_lang, message_id=user_msg.id
             )
@@ -495,22 +568,107 @@ class ArthlyAiEngine:
             warnings.extend(parse_warnings)
             amt_txt = fmt_money(draft.amount, sym) if draft.amount > 0 else "amount needed"
             kind_txt = "Income" if draft.transaction_type == "INCOME" else "Expense"
-            if eff_lang == "gu":
-                reply = f"{amt_txt} {draft.category_name} {kind_txt} add karu? Confirm karta pahela details check kari lo."
-            elif eff_lang == "hi":
-                reply = f"{amt_txt} {draft.category_name} {kind_txt} add karoon? Confirm karne se pehle details check karein."
-            else:
-                reply = f"Add {amt_txt} ({draft.category_name} — {kind_txt})? Please review and confirm below."
+
+            can_auto_save = (
+                auto_execute
+                and draft.amount > 0
+                and draft.category_name not in ("Other", "Other Income")
+                and draft.confidence >= 0.7
+            )
+            if can_auto_save:
+                from datetime import timedelta as td
+                from decimal import Decimal as Dec
+
+                # Guard against duplicate voice submissions within 30 seconds
+                cutoff = datetime.now(timezone.utc) - td(seconds=30)
+                recent_dup = (
+                    db.query(Transaction)
+                    .filter(
+                        Transaction.user_id == user.id,
+                        Transaction.transaction_type == draft.transaction_type,
+                        Transaction.amount == Dec(str(round(draft.amount, 2))),
+                        Transaction.transaction_date == draft.transaction_date,
+                        Transaction.created_at >= cutoff,
+                    )
+                    .first()
+                )
+                if recent_dup:
+                    draft.status = "CONFIRMED"
+                    draft.target_transaction_id = recent_dup.id
+                    reply = f"Already recorded {amt_txt} {draft.category_name} {kind_txt} moments ago — prevented duplicate entry."
+                else:
+                    target_cat = next(
+                        (
+                            c
+                            for c in user_cats
+                            if (c.id == draft.category_id or c.name.lower() == draft.category_name.lower())
+                            and c.type == draft.transaction_type
+                        ),
+                        None,
+                    )
+                    if target_cat:
+                        new_tx = Transaction(
+                            user_id=user.id,
+                            transaction_type=draft.transaction_type,
+                            title=draft.title[:160],
+                            amount=Dec(str(round(draft.amount, 2))),
+                            category_id=target_cat.id,
+                            payment_mode=draft.payment_mode or "Cash",
+                            transaction_date=draft.transaction_date,
+                            notes=draft.notes,
+                            source="AI_VOICE" if source == "voice" else "AI_ASSISTANT",
+                        )
+                        db.add(new_tx)
+                        db.flush()
+                        draft_row = db.query(AiActionDraft).filter(AiActionDraft.id == draft.draft_id).first()
+                        if draft_row:
+                            draft_row.status = "CONFIRMED"
+                            draft_row.created_transaction_id = new_tx.id
+                        draft.status = "CONFIRMED"
+                        draft.target_transaction_id = new_tx.id
+                        AiMemoryService.record_category_feedback(
+                            db=db,
+                            user_id=user.id,
+                            input_text=clean_msg,
+                            predicted_category=target_cat.name,
+                            corrected_category=target_cat.name,
+                            transaction_type=draft.transaction_type,
+                        )
+                        if new_tx.transaction_type == "EXPENSE":
+                            evaluate_budgets_for_user(db, user.id, new_tx.transaction_date.month, new_tx.transaction_date.year)
+                            check_unusual_spending(db, new_tx)
+                        MlIntelligenceService.invalidate_cache(user.id)
+                        reply = f"Done! {amt_txt} {target_cat.name} {kind_txt} saved successfully."
+            if not reply:
+                if eff_lang == "gu":
+                    reply = f"{amt_txt} {draft.category_name} {kind_txt} add karu? Confirm karta pahela details check kari lo."
+                elif eff_lang == "hi":
+                    reply = f"{amt_txt} {draft.category_name} {kind_txt} add karoon? Confirm karne se pehle details check karein."
+                else:
+                    reply = f"Add {amt_txt} ({draft.category_name} — {kind_txt})? Please review and confirm below."
             spoken_reply = reply
             suggestions = ["Show my expenses this month", "How much did I save this month?"]
 
         elif intent == "COMPARE_PERIODS":
+            eff_cat = cat_kw or (
+                context_category
+                if re.search(r"\b(it|that category|this category)\b", clean_msg.lower()) or (len(periods) == 1 and context_category)
+                else None
+            )
             if len(periods) >= 2:
                 p1, p2 = periods[0], periods[1]
             elif len(periods) == 1 and context_periods:
                 p1, p2 = context_periods[-1], periods[0]
                 if p1["label"] == p2["label"] and len(context_periods) >= 2:
                     p1 = context_periods[-2]
+                elif p1["label"] == p2["label"]:
+                    y_prev, m_prev = shift_months(today, -1)
+                    sp, ep = month_bounds(y_prev, m_prev)
+                    import calendar as cal
+                    p2 = periods[0]
+                    sc, ec = month_bounds(today.year, today.month)
+                    p1 = {"start": sc, "end": ec, "label": f"{cal.month_name[today.month]} {today.year}"}
+                    p2 = {"start": sp, "end": ep, "label": f"{cal.month_name[m_prev]} {y_prev}"}
             elif len(context_periods) >= 2:
                 p1, p2 = context_periods[-2], context_periods[-1]
             else:
@@ -522,7 +680,7 @@ class ArthlyAiEngine:
                 p2 = {"start": s_c, "end": e_c, "label": f"{cal.month_name[today.month]} {today.year}"}
 
             comp = FinanceIntelligenceService.compare_periods(
-                db, user.id, p1, p2, sym=sym, category_keyword=cat_kw
+                db, user.id, p1, p2, sym=sym, category_keyword=eff_cat
             )
             cards = comp["cards"]
             charts = comp["charts"]
@@ -530,17 +688,22 @@ class ArthlyAiEngine:
             e1_txt = fmt_money(comp["p1"]["total_expense"], sym)
             e2_txt = fmt_money(comp["p2"]["total_expense"], sym)
             diff_abs = fmt_money(abs(comp["diff"]), sym)
+            prefix = f"Your {eff_cat} expenses " if eff_cat else "Your spending "
             reply = (
                 f"{p1['label']}: {e1_txt} vs {p2['label']}: {e2_txt}. "
-                f"Your spending {comp['direction']} by {diff_abs} ({abs(comp['pct_change']):.1f}%)."
+                f"{prefix}{comp['direction']} by {diff_abs} ({abs(comp['pct_change']):.1f}%)."
             )
             spoken_reply = reply
             tool_meta["period"] = {"start": p2["start"].isoformat(), "end": p2["end"].isoformat(), "label": p2["label"]}
+            if eff_cat:
+                tool_meta["category"] = eff_cat
             suggestions = ["Where am I spending the most money?", "Can I reduce my monthly expenses?"]
 
         elif intent == "CATEGORY_BREAKDOWN":
             if periods:
                 p = periods[0]
+            elif context_periods:
+                p = context_periods[-1]
             else:
                 s_c, e_c = month_bounds(today.year, today.month)
                 import calendar as cal
@@ -553,15 +716,16 @@ class ArthlyAiEngine:
             table = summary["table"]
             if summary["breakdown"]:
                 top = summary["breakdown"][0]
+                tool_meta["category"] = top["name"]
                 reply = (
                     f"In {p['label']}, your total expenses are {fmt_money(summary['total_expense'], sym)}. "
-                    f"Your biggest spending area is {top['name']} at {fmt_money(top['amount'], sym)} ({top['percentage']}%)."
+                    f"{top['name']} was your highest spending category with {fmt_money(top['amount'], sym)} ({top['percentage']}%)."
                 )
             else:
                 reply = f"You have no recorded expenses for {p['label']}."
             spoken_reply = reply
             tool_meta["period"] = {"start": p["start"].isoformat(), "end": p["end"].isoformat(), "label": p["label"]}
-            suggestions = ["Compare last month and this month", "Can I reduce my monthly expenses?"]
+            suggestions = ["Compare it with last month", "Can I reduce my monthly expenses?"]
 
         elif intent in ("CATEGORY_SPEND", "HISTORY_SEARCH"):
             if periods:
@@ -789,17 +953,404 @@ class ArthlyAiEngine:
             spoken_reply = reply
             suggestions = ["How much did I spend this month?", "Can I reduce my monthly expenses?"]
 
+        elif intent == "FORECAST_NEXT_MONTH":
+            fc = MlIntelligenceService.forecast_next_month(db, user.id, today)
+            cards = [
+                AiSummaryCard(label="Predicted Next Month (Estimate)", value=fmt_money(fc["predicted_next_month_spend"], sym), subtext=fc["next_month_label"], tone="warning"),
+                AiSummaryCard(label="Historical Avg", value=fmt_money(fc["historical_avg"], sym), tone="neutral"),
+                AiSummaryCard(label="Recurring Baseline", value=fmt_money(fc["recurring_baseline"], sym), tone="brand"),
+            ]
+            reply = (
+                f"Estimate only: based on {fc['months_analyzed']} month(s) of trend and recurring bills "
+                f"({fmt_money(fc['recurring_baseline'], sym)}), your {fc['next_month_label']} expenses are projected at "
+                f"~{fmt_money(fc['predicted_next_month_spend'], sym)}."
+            )
+            spoken_reply = reply
+            suggestions = ["Which expenses are recurring?", "Can I reduce my monthly expenses?"]
+
+        elif intent == "RECENT_TRANSACTIONS":
+            m_lim = re.search(r"\blast\s+(\d{1,2})\s+(?:transactions?|expenses?|incomes?)", clean_msg.lower())
+            limit_n = int(m_lim.group(1)) if m_lim else 10
+            tx_type_f = "INCOME" if "income" in clean_msg.lower() else ("EXPENSE" if "expense" in clean_msg.lower() else None)
+            recent_res = FinanceIntelligenceService.get_recent_transactions_view(
+                db, user.id, limit=limit_n, category_keyword=cat_kw, transaction_type=tx_type_f, sym=sym
+            )
+            cards = recent_res["cards"]
+            table = recent_res["table"]
+            if recent_res["rows"]:
+                latest = recent_res["rows"][0]
+                reply = (
+                    f"Showing your last {len(recent_res['rows'])} "
+                    f"{(cat_kw + ' ') if cat_kw else ''}transactions (total {fmt_money(recent_res['total_amount'], sym)}). "
+                    f"Most recent: {latest.title} ({fmt_money(float(latest.amount), sym)} on {latest.transaction_date.isoformat()})."
+                )
+            else:
+                reply = f"No matching {(cat_kw + ' ') if cat_kw else ''}transactions found in your records."
+            client_action = AiClientAction(
+                action_type="NAVIGATE",
+                label="Open Activity",
+                mobile_route="/(tabs)/transactions",
+                web_route="/transactions",
+                params={"category": cat_kw} if cat_kw else {},
+            )
+            if cat_kw:
+                tool_meta["category"] = cat_kw
+            spoken_reply = reply
+            suggestions = ["Download this month's expense report", "Where am I spending the most money?"]
+
+        elif intent == "WHY_HIGHER_SPEND":
+            inc_res = FinanceIntelligenceService.explain_spending_increase(db, user.id, sym=sym)
+            cards = inc_res["cards"]
+            charts = inc_res["charts"]
+            table = inc_res["table"]
+            drivers = inc_res["drivers"]
+            if inc_res["diff"] > 0 and drivers:
+                top_str = ", ".join(
+                    f"{d['category']} (+{fmt_money(d['delta'], sym)})" for d in drivers[:3]
+                )
+                reply = (
+                    f"Your expenses increased by {fmt_money(inc_res['diff'], sym)} "
+                    f"({abs(inc_res['pct_change']):.1f}%) from {inc_res['p1_label']} to {inc_res['p2_label']}. "
+                    f"Main drivers: {top_str}."
+                )
+            elif inc_res["diff"] <= 0:
+                reply = (
+                    f"Actually, your expenses this month ({fmt_money(inc_res['p2']['total_expense'], sym)}) are "
+                    f"{fmt_money(abs(inc_res['diff']), sym)} lower than {inc_res['p1_label']}."
+                )
+            else:
+                reply = "Add a few expenses across two months so I can compare what drove the change."
+            spoken_reply = reply
+            suggestions = ["Can I reduce my monthly expenses?", "Check my budgets"]
+
+        elif intent == "CAN_I_SAVE_TARGET":
+            target_amt, _ = _extract_target_amount_and_months(clean_msg)
+            target_amt = target_amt or 10000.0
+            s_c, e_c = month_bounds(today.year, today.month)
+            cur = FinanceIntelligenceService.get_period_summary(db, user.id, s_c, e_c, "This Month", sym=sym)
+            fc = MlIntelligenceService.forecast_monthly_spending(db, user.id, today)
+            proj_savings = round(cur["total_income"] - fc["predicted_month_spend"], 2)
+            cards = [
+                AiSummaryCard(label="Target Savings", value=fmt_money(target_amt, sym), tone="brand"),
+                AiSummaryCard(label="Current Net Savings", value=fmt_money(cur["net_savings"], sym), tone="positive" if cur["net_savings"] >= target_amt else "warning"),
+                AiSummaryCard(label="Projected Month Savings (Est.)", value=fmt_money(proj_savings, sym), tone="positive" if proj_savings >= target_amt else "warning"),
+            ]
+            if cur["total_income"] <= 0:
+                reply = (
+                    f"I don't see recorded income for this month yet to verify saving {fmt_money(target_amt, sym)}. "
+                    f"Your current month expenses are {fmt_money(cur['total_expense'], sym)}."
+                )
+            elif proj_savings >= target_amt:
+                reply = (
+                    f"Yes! Based on your income of {fmt_money(cur['total_income'], sym)} and projected expenses of "
+                    f"~{fmt_money(fc['predicted_month_spend'], sym)}, you are on pace to save ~{fmt_money(proj_savings, sym)} this month."
+                )
+            else:
+                gap = round(target_amt - max(0.0, proj_savings), 2)
+                top_c = cur["breakdown"][0]["name"] if cur["breakdown"] else "top expenses"
+                reply = (
+                    f"Right now your projected savings this month is ~{fmt_money(proj_savings, sym)}, leaving a shortfall of "
+                    f"~{fmt_money(gap, sym)} to reach {fmt_money(target_amt, sym)}. Trimming {top_c} can help close the gap."
+                )
+            spoken_reply = reply
+            suggestions = ["Where am I spending the most money?", "Set monthly budget to 15000"]
+
+        elif intent == "INCOME_QUERY":
+            if periods:
+                p = periods[0]
+            else:
+                s_c, e_c = month_bounds(today.year, today.month)
+                import calendar as cal
+                p = {"start": s_c, "end": e_c, "label": f"{cal.month_name[today.month]} {today.year}"}
+            summary = FinanceIntelligenceService.get_period_summary(
+                db, user.id, p["start"], p["end"], p["label"], sym=sym
+            )
+            inc_rows = FinanceIntelligenceService.fetch_transactions(
+                db, user.id, start_date=p["start"], end_date=p["end"], transaction_type="INCOME"
+            )
+            sal_total = sum(
+                (float(t.amount) for t in inc_rows if t.category and "salary" in t.category.name.lower()),
+                0.0,
+            )
+            display_val = sal_total if ("salary" in clean_msg.lower() and sal_total > 0) else summary["total_income"]
+            cards = [
+                AiSummaryCard(label=f"Income ({p['label']})", value=fmt_money(summary["total_income"], sym), tone="positive"),
+                AiSummaryCard(label="Salary Portion", value=fmt_money(sal_total, sym), tone="brand"),
+                AiSummaryCard(label="Remaining Balance", value=fmt_money(summary["net_savings"], sym), tone="neutral"),
+            ]
+            reply = (
+                f"In {p['label']}, you recorded {fmt_money(display_val, sym)} "
+                f"({'salary' if 'salary' in clean_msg.lower() and sal_total > 0 else 'total income'}) "
+                f"across {len(inc_rows)} income entries."
+            )
+            spoken_reply = reply
+            tool_meta["period"] = {"start": p["start"].isoformat(), "end": p["end"].isoformat(), "label": p["label"]}
+            suggestions = ["How much money is left from my income?", "How much did I spend this month?"]
+
+        elif intent == "REMAINING_BALANCE":
+            s_c, e_c = month_bounds(today.year, today.month)
+            import calendar as cal
+            p = periods[0] if periods else {"start": s_c, "end": e_c, "label": f"{cal.month_name[today.month]} {today.year}"}
+            summary = FinanceIntelligenceService.get_period_summary(
+                db, user.id, p["start"], p["end"], p["label"], sym=sym
+            )
+            cards = summary["cards"][:3]
+            reply = (
+                f"From your {p['label']} income of {fmt_money(summary['total_income'], sym)}, after "
+                f"{fmt_money(summary['total_expense'], sym)} in expenses, you have {fmt_money(summary['net_savings'], sym)} remaining."
+            )
+            spoken_reply = reply
+            suggestions = ["Show category breakdown", "Predict my expenses for next month"]
+
+        elif intent == "NAVIGATE_SCREEN":
+            lower = clean_msg.lower()
+            if "saving" in lower or "goal" in lower:
+                client_action = AiClientAction(action_type="NAVIGATE", label="Open Savings & Goals", mobile_route="/(tabs)/savings", web_route="/savings")
+                reply = "Opening your Savings & Goals screen."
+            elif "budget" in lower:
+                client_action = AiClientAction(action_type="NAVIGATE", label="Open Budgets", mobile_route="/budgets", web_route="/budgets")
+                reply = "Opening your Budgets & Limits screen."
+            elif "notif" in lower or "alert" in lower:
+                client_action = AiClientAction(action_type="NAVIGATE", label="Open Notifications", mobile_route="/notifications", web_route="/notifications")
+                reply = "Opening your Notifications screen."
+            elif "report" in lower:
+                client_action = AiClientAction(action_type="NAVIGATE", label="Open Reports", mobile_route="/(tabs)/reports", web_route="/reports")
+                reply = "Opening Analytics & Reports."
+            elif cat_kw or "expense" in lower or "transaction" in lower:
+                client_action = AiClientAction(action_type="NAVIGATE", label="Open Activity", mobile_route="/(tabs)/transactions", web_route="/transactions", params={"category": cat_kw} if cat_kw else {})
+                reply = f"Opening your {'(' + cat_kw + ') ' if cat_kw else ''}transactions."
+            else:
+                client_action = AiClientAction(action_type="NAVIGATE", label="Open Dashboard", mobile_route="/(tabs)", web_route="/dashboard")
+                reply = "Opening your Dashboard."
+            spoken_reply = reply
+
+        elif intent == "DOWNLOAD_REPORT":
+            lower = clean_msg.lower()
+            fmt_type = "excel" if ("excel" in lower or "xlsx" in lower) else ("csv" if "csv" in lower else "pdf")
+            rep_kind = "income" if "income" in lower else ("summary" if ("saving" in lower or "summary" in lower or "yearly" in lower) else "expense")
+            q_params: list[str] = []
+            desc_scope = "this month"
+
+            if "all my expenses" in lower or "all transactions" in lower or "all expenses" in lower:
+                desc_scope = "all recorded history"
+            elif periods:
+                p0 = periods[0]
+                if p0.get("month") and p0.get("year"):
+                    q_params.append(f"month={p0['month']}")
+                    q_params.append(f"year={p0['year']}")
+                    desc_scope = p0["label"]
+                elif p0.get("year"):
+                    q_params.append(f"year={p0['year']}")
+                    desc_scope = p0["label"]
+            elif "year" in lower:
+                yr = (today.year - 1) if "last year" in lower else today.year
+                q_params.append(f"year={yr}")
+                desc_scope = f"Year {yr}"
+            else:
+                q_params.append(f"month={today.month}")
+                q_params.append(f"year={today.year}")
+
+            if cat_kw:
+                cat_match = next((c for c in user_cats if c.name.lower() == cat_kw.lower()), None)
+                if cat_match:
+                    q_params.append(f"category_id={cat_match.id}")
+
+            q_str = ("?" + "&".join(q_params)) if q_params else ""
+            if fmt_type == "excel":
+                ep = f"/reports/excel{q_str}"
+                fname = f"arthly_{rep_kind}_{today.isoformat()}.xlsx"
+            elif fmt_type == "csv":
+                ep = f"/reports/csv{q_str}"
+                fname = f"arthly_{rep_kind}_{today.isoformat()}.csv"
+            else:
+                ep = f"/reports/pdf/{rep_kind}{q_str}"
+                fname = f"arthly_{rep_kind}_{today.isoformat()}.pdf"
+
+            client_action = AiClientAction(
+                action_type="DOWNLOAD_REPORT",
+                label=f"Download {fmt_type.upper()} Report",
+                report_format=fmt_type,  # type: ignore[arg-type]
+                report_kind=rep_kind,  # type: ignore[arg-type]
+                download_endpoint=ep,
+                filename=fname,
+            )
+            reply = f"Prepared your {fmt_type.upper()} {rep_kind} report for {desc_scope}. Starting download now."
+            spoken_reply = reply
+            suggestions = ["Show my last 10 transactions", "Read my expense summary"]
+
+        elif intent == "SET_BUDGET":
+            amt, _ = _extract_target_amount_and_months(clean_msg)
+            if not amt or amt <= 0:
+                reply = "Please specify a valid monthly budget amount, for example: 'Set monthly budget to 15000'."
+            else:
+                from decimal import Decimal as Dec
+                existing_b = (
+                    db.query(Budget)
+                    .filter(
+                        Budget.user_id == user.id,
+                        Budget.budget_scope_key == "OVERALL",
+                        Budget.month == today.month,
+                        Budget.year == today.year,
+                    )
+                    .first()
+                )
+                if existing_b:
+                    existing_b.limit_amount = Dec(str(round(amt, 2)))
+                else:
+                    db.add(
+                        Budget(
+                            user_id=user.id,
+                            category_id=None,
+                            budget_scope_key="OVERALL",
+                            month=today.month,
+                            year=today.year,
+                            limit_amount=Dec(str(round(amt, 2))),
+                        )
+                    )
+                db.flush()
+                evaluate_budgets_for_user(db, user.id, today.month, today.year)
+                MlIntelligenceService.invalidate_cache(user.id)
+                import calendar as cal
+                reply = f"Monthly overall budget set to {fmt_money(amt, sym)} for {cal.month_name[today.month]} {today.year}."
+                cards = [AiSummaryCard(label="Monthly Budget Limit", value=fmt_money(amt, sym), tone="brand")]
+            spoken_reply = reply
+            suggestions = ["Am I within budget?", "Show this month breakdown"]
+
+        elif intent == "EDIT_LAST_CATEGORY":
+            target_cat_name = cat_kw
+            if not target_cat_name:
+                m_to = re.search(r"\bto\s+([a-zA-Z ]{2,30})$", clean_msg.strip())
+                if m_to:
+                    target_cat_name = m_to.group(1).strip().title()
+            last_exp = (
+                db.query(Transaction)
+                .filter(Transaction.user_id == user.id, Transaction.transaction_type == "EXPENSE")
+                .order_by(Transaction.transaction_date.desc(), Transaction.created_at.desc())
+                .first()
+            )
+            if not last_exp:
+                reply = "You don't have any expenses yet to update."
+            elif not target_cat_name:
+                reply = f"Which category would you like to move '{last_exp.title}' ({fmt_money(float(last_exp.amount), sym)}) to?"
+            else:
+                matched_cat = next(
+                    (c for c in user_cats if c.type == "EXPENSE" and c.name.lower() == target_cat_name.lower()),
+                    None,
+                )
+                if not matched_cat:
+                    matched_cat = Category(
+                        user_id=user.id,
+                        name=target_cat_name.title()[:80],
+                        type="EXPENSE",
+                        color="#2563EB",
+                        icon="tag",
+                        is_default=False,
+                    )
+                    db.add(matched_cat)
+                    db.flush()
+                old_cat = last_exp.category.name if last_exp.category else "Other"
+                last_exp.category_id = matched_cat.id
+                AiMemoryService.record_category_feedback(
+                    db=db,
+                    user_id=user.id,
+                    input_text=last_exp.title,
+                    predicted_category=old_cat,
+                    corrected_category=matched_cat.name,
+                    transaction_type="EXPENSE",
+                )
+                evaluate_budgets_for_user(db, user.id, last_exp.transaction_date.month, last_exp.transaction_date.year)
+                MlIntelligenceService.invalidate_cache(user.id)
+                reply = (
+                    f"Updated your last expense '{last_exp.title}' ({fmt_money(float(last_exp.amount), sym)}) "
+                    f"from {old_cat} to {matched_cat.name}. I'll remember this category for similar items."
+                )
+            spoken_reply = reply
+            suggestions = ["Show my last 10 transactions", "Am I within budget?"]
+
+        elif intent == "DELETE_LAST_EXPENSE":
+            last_exp = (
+                db.query(Transaction)
+                .filter(Transaction.user_id == user.id, Transaction.transaction_type == "EXPENSE")
+                .order_by(Transaction.transaction_date.desc(), Transaction.created_at.desc())
+                .first()
+            )
+            if not last_exp:
+                reply = "You don't have any expense transactions to delete."
+            else:
+                idem = str(uuid.uuid4())
+                cat_lbl = last_exp.category.name if last_exp.category else "Other"
+                del_payload = {
+                    "action_kind": "DELETE_TRANSACTION",
+                    "target_transaction_id": last_exp.id,
+                    "transaction_type": "EXPENSE",
+                    "title": last_exp.title,
+                    "amount": float(last_exp.amount),
+                    "category_name": cat_lbl,
+                    "category_id": last_exp.category_id,
+                    "payment_mode": last_exp.payment_mode or "UPI",
+                    "transaction_date": last_exp.transaction_date.isoformat(),
+                }
+                d_row = AiActionDraft(
+                    user_id=user.id,
+                    message_id=user_msg.id,
+                    draft_payload=del_payload,
+                    idempotency_key=idem,
+                    status="PENDING",
+                )
+                db.add(d_row)
+                db.flush()
+                action_draft = AiTransactionDraftOut(
+                    draft_id=d_row.id,
+                    idempotency_key=idem,
+                    status="PENDING",
+                    action_kind="DELETE_TRANSACTION",
+                    target_transaction_id=last_exp.id,
+                    transaction_type="EXPENSE",
+                    title=last_exp.title,
+                    amount=float(last_exp.amount),
+                    category_name=cat_lbl,
+                    category_id=last_exp.category_id,
+                    payment_mode=last_exp.payment_mode or "UPI",
+                    transaction_date=last_exp.transaction_date,
+                    ambiguities=["Deletion is permanent. Confirm below to delete this transaction."],
+                )
+                reply = (
+                    f"Delete your last expense '{last_exp.title}' ({fmt_money(float(last_exp.amount), sym)}, "
+                    f"{cat_lbl} on {last_exp.transaction_date.isoformat()})? Please confirm below."
+                )
+            spoken_reply = reply
+
+        elif intent == "READ_SUMMARY":
+            s_c, e_c = month_bounds(today.year, today.month)
+            import calendar as cal
+            m_lbl = f"{cal.month_name[today.month]} {today.year}"
+            summary = FinanceIntelligenceService.get_period_summary(db, user.id, s_c, e_c, m_lbl, sym=sym)
+            cards = summary["cards"][:3]
+            charts = summary["charts"]
+            top_txt = (
+                f" Your highest spending category is {summary['breakdown'][0]['name']} at {fmt_money(summary['breakdown'][0]['amount'], sym)}."
+                if summary["breakdown"]
+                else ""
+            )
+            reply = (
+                f"Here is your {m_lbl} summary: Total income {fmt_money(summary['total_income'], sym)}, "
+                f"total expenses {fmt_money(summary['total_expense'], sym)}, "
+                f"and net savings {fmt_money(summary['net_savings'], sym)}.{top_txt}"
+            )
+            spoken_reply = reply
+            suggestions = ["Download this month's expense report", "Why are my expenses higher this month?"]
+
         elif intent == "GREETING_HELP":
             reply = (
                 "Hello! I am Arthly AI. Ask me about your monthly/yearly spending, comparisons, savings, budgets, "
-                "or speak/type an expense in Gujarati, Hindi, or English (e.g., 'Aaje 200 rupiya food ma kharchya')."
+                "open screens, export PDF/Excel reports, or speak/type an expense in Gujarati, Hindi, or English (e.g., 'Aaje 200 rupiya food ma kharchya')."
             )
             spoken_reply = reply
             suggestions = [
                 "How much did I spend this month?",
-                "Where am I spending the most money?",
-                "Compare last month and this month",
-                "Aaje 200 rupiya food ma kharchya",
+                "Which category was highest?",
+                "Show my last 10 transactions",
+                "Download this month's expense report",
             ]
 
         else:  # PERIOD_SPEND (default)
@@ -810,27 +1361,36 @@ class ArthlyAiEngine:
                 import calendar as cal
                 p = {"start": s_c, "end": e_c, "label": f"{cal.month_name[today.month]} {today.year}"}
             summary = FinanceIntelligenceService.get_period_summary(
-                db, user.id, p["start"], p["end"], p["label"], sym=sym
+                db, user.id, p["start"], p["end"], p["label"], sym=sym, category_keyword=cat_kw
             )
             cards = summary["cards"]
             charts = summary["charts"]
             table = summary["table"]
             if summary["expense_count"] > 0:
-                reply = (
-                    f"You spent {fmt_money(summary['total_expense'], sym)} in {p['label']} "
-                    f"across {summary['expense_count']} expenses (Net savings: {fmt_money(summary['net_savings'], sym)})."
-                )
+                if eff_lang == "gu":
+                    reply = (
+                        f"{p['label']} ma tamara kul kharch {fmt_money(summary['total_expense'], sym)} "
+                        f"thaya chhe ({summary['expense_count']} entries, Net savings: {fmt_money(summary['net_savings'], sym)})."
+                    )
+                else:
+                    reply = (
+                        f"You spent {fmt_money(summary['total_expense'], sym)} in {p['label']} "
+                        f"across {summary['expense_count']} expenses (Net savings: {fmt_money(summary['net_savings'], sym)})."
+                    )
             else:
                 reply = f"You spent {fmt_money(0, sym)} in {p['label']} (no expenses recorded for this period)."
             spoken_reply = reply
             tool_meta["period"] = {"start": p["start"].isoformat(), "end": p["end"].isoformat(), "label": p["label"]}
-            suggestions = ["Show category breakdown", "Compare with previous month", "Can I reduce my monthly expenses?"]
+            if cat_kw:
+                tool_meta["category"] = cat_kw
+            suggestions = ["Which category was highest?", "Compare with last month", "Can I reduce my monthly expenses?"]
 
         payload_json = {
             "cards": [c.model_dump() for c in cards],
             "charts": [ch.model_dump() for ch in charts],
             "table": table.model_dump() if table else None,
             "action_draft": action_draft.model_dump(mode="json") if action_draft else None,
+            "client_action": client_action.model_dump() if client_action else None,
             "suggestions": suggestions,
             "warnings": warnings,
             "spoken_reply": spoken_reply,
@@ -861,6 +1421,7 @@ class ArthlyAiEngine:
             charts=charts,
             table=table,
             action_draft=action_draft,
+            client_action=client_action,
             suggestions=suggestions,
             warnings=warnings,
             created_at=assistant_msg.created_at,

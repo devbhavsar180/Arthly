@@ -17,6 +17,7 @@ export function WebAiConfirmationCard({
   currencySymbol: string;
   onConfirmed?: (message: string) => void;
 }) {
+  const isDeleteDraft = draft.action_kind === "DELETE_TRANSACTION";
   const [status, setStatus] = useState<"PENDING" | "CONFIRMED" | "CANCELLED">(draft.status);
   const [txType, setTxType] = useState<TransactionType>(draft.transaction_type);
   const [title, setTitle] = useState(draft.title);
@@ -24,7 +25,7 @@ export function WebAiConfirmationCard({
   const [categoryName, setCategoryName] = useState(draft.category_name || "Other");
   const [txDate, setTxDate] = useState(draft.transaction_date);
   const [paymentMode, setPaymentMode] = useState(draft.payment_mode || "UPI");
-  const [editing, setEditing] = useState(draft.amount <= 0);
+  const [editing, setEditing] = useState(!isDeleteDraft && draft.amount <= 0);
   const [busy, setBusy] = useState(false);
   const [errMsg, setErrMsg] = useState("");
 
@@ -35,6 +36,20 @@ export function WebAiConfirmationCard({
 
   const handleConfirm = async () => {
     setErrMsg("");
+    if (isDeleteDraft) {
+      setBusy(true);
+      try {
+        const res = await api.aiConfirmAction(draft.draft_id);
+        setStatus("CONFIRMED");
+        onConfirmed?.(res.message);
+      } catch (err) {
+        setErrMsg(err instanceof ApiError ? err.message : "Delete failed.");
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
     const numAmt = parseFloat(amount);
     if (!title.trim()) {
       setErrMsg("Title is required.");
@@ -74,6 +89,19 @@ export function WebAiConfirmationCard({
     }
   };
 
+  const handleUndo = async () => {
+    setBusy(true);
+    try {
+      const res = await api.aiUndoAction(draft.draft_id);
+      setStatus("CANCELLED");
+      onConfirmed?.(res.message);
+    } catch (err) {
+      setErrMsg(err instanceof ApiError ? err.message : "Could not undo.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleCancel = async () => {
     setBusy(true);
     try {
@@ -91,12 +119,26 @@ export function WebAiConfirmationCard({
       <div className="mt-3 p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-300 text-xs font-bold">
           <CheckCircle2 className="w-4 h-4 shrink-0" />
-          <span>Saved: {title} ({categoryName})</span>
+          <span>
+            {isDeleteDraft ? `Deleted: ${title}` : `Saved: ${title} (${categoryName})`}
+          </span>
         </div>
-        <span className="text-xs font-extrabold text-emerald-800 dark:text-emerald-200">
-          {currencySymbol}
-          {amount}
-        </span>
+        <div className="flex items-center gap-2">
+          <span className="text-xs font-extrabold text-emerald-800 dark:text-emerald-200">
+            {currencySymbol}
+            {amount}
+          </span>
+          {!isDeleteDraft && (
+            <button
+              type="button"
+              onClick={handleUndo}
+              disabled={busy}
+              className="px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-emerald-300 text-[11px] font-bold text-slate-700 dark:text-slate-200"
+            >
+              Undo
+            </button>
+          )}
+        </div>
       </div>
     );
   }
@@ -104,25 +146,29 @@ export function WebAiConfirmationCard({
   if (status === "CANCELLED") {
     return (
       <div className="mt-3 p-3 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs text-slate-500">
-        Draft cancelled: {title}
+        Cancelled / Undone: {title}
       </div>
     );
   }
 
   return (
-    <div className="mt-3 p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 space-y-3">
+    <div className={`mt-3 p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/80 border ${isDeleteDraft ? "border-rose-300 dark:border-rose-800" : "border-slate-200 dark:border-slate-700"} space-y-3`}>
       <div className="flex items-center justify-between">
         <span className="text-xs font-bold uppercase tracking-wide text-slate-700 dark:text-slate-200">
-          Confirm {txType === "INCOME" ? "Income" : "Expense"}
+          {isDeleteDraft
+            ? "Confirm Delete Transaction"
+            : `Confirm ${txType === "INCOME" ? "Income" : "Expense"}`}
         </span>
-        <button
-          type="button"
-          onClick={() => setEditing((e) => !e)}
-          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-brand-50 dark:bg-brand-950/50 text-brand-700 dark:text-brand-300 text-xs font-semibold"
-        >
-          <Edit3 className="w-3.5 h-3.5" />
-          {editing ? "Collapse" : "Edit Details"}
-        </button>
+        {!isDeleteDraft && (
+          <button
+            type="button"
+            onClick={() => setEditing((e) => !e)}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-brand-50 dark:bg-brand-950/50 text-brand-700 dark:text-brand-300 text-xs font-semibold"
+          >
+            <Edit3 className="w-3.5 h-3.5" />
+            {editing ? "Collapse" : "Edit Details"}
+          </button>
+        )}
       </div>
 
       {!editing ? (
@@ -231,10 +277,12 @@ export function WebAiConfirmationCard({
           type="button"
           onClick={handleConfirm}
           disabled={busy}
-          className="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-1.5 rounded-lg bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold disabled:opacity-60"
+          className={`flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-1.5 rounded-lg text-white text-xs font-bold disabled:opacity-60 ${
+            isDeleteDraft ? "bg-rose-600 hover:bg-rose-700" : "bg-brand-600 hover:bg-brand-700"
+          }`}
         >
           <Check className="w-3.5 h-3.5" />
-          {busy ? "Saving..." : "Confirm & Save"}
+          {busy ? "Working..." : isDeleteDraft ? "Confirm Delete" : "Confirm & Save"}
         </button>
       </div>
     </div>

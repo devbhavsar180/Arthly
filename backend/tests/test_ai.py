@@ -349,3 +349,235 @@ def test_ai_gujarati_voice_confirm_idempotency_and_incremental_learning(ai_clien
 
     m_del = ai_client.delete(f"/api/v1/ai/memory/{mem_id}", headers=headers_a)
     assert m_del.status_code == 200
+
+
+def test_ai_voice_actions_context_and_screenshot_auto_save(ai_client: TestClient):
+    import io
+    from PIL import Image
+
+    today = date.today()
+    prev_m = 12 if today.month == 1 else today.month - 1
+    prev_y = today.year - 1 if today.month == 1 else today.year
+
+    _, headers = _create_user_and_headers(ai_client, "actions_u@example.com", "Action User", "9876540001")
+    cats = ai_client.get("/api/v1/categories", headers=headers).json()
+    cat_map = {(c["name"], c["type"]): c["id"] for c in cats}
+
+    # Seed previous & current month expenses + salary
+    seed_rows = [
+        ("INCOME", "Monthly Salary", 50000.0, cat_map[("Monthly Salary", "INCOME")], date(today.year, today.month, 1)),
+        ("EXPENSE", "Lunch Thali", 5200.0, cat_map[("Food", "EXPENSE")], date(today.year, today.month, 2)),
+        ("EXPENSE", "Metro Ride", 1200.0, cat_map[("Travel", "EXPENSE")], date(today.year, today.month, 3)),
+        ("EXPENSE", "Last Month Food", 4350.0, cat_map[("Food", "EXPENSE")], date(prev_y, prev_m, 10)),
+    ]
+    for ttype, title, amt, cid, tx_d in seed_rows:
+        r = ai_client.post(
+            "/api/v1/transactions",
+            headers=headers,
+            json={
+                "transaction_type": ttype,
+                "title": title,
+                "amount": amt,
+                "category_id": cid,
+                "payment_mode": "UPI",
+                "transaction_date": tx_d.isoformat(),
+            },
+        )
+        assert r.status_code == 201
+
+    # 1) Multi-turn pronoun context: spend -> highest category -> "Compare it with last month"
+    c1 = ai_client.post("/api/v1/ai/chat", headers=headers, json={"message": "How much did I spend this month?"}).json()
+    conv_id = c1["conversation_id"]
+    assert "6,400" in c1["reply"]
+
+    c2 = ai_client.post(
+        "/api/v1/ai/chat",
+        headers=headers,
+        json={"message": "Which category was highest?", "conversation_id": conv_id},
+    ).json()
+    assert "Food" in c2["reply"]
+    assert "5,200" in c2["reply"]
+
+    c3 = ai_client.post(
+        "/api/v1/ai/chat",
+        headers=headers,
+        json={"message": "Compare it with last month.", "conversation_id": conv_id},
+    ).json()
+    assert c3["intent"] == "COMPARE_PERIODS"
+    assert "Food" in c3["reply"]
+    assert "850" in c3["reply"]
+
+    # 2) Gujarati & English realistic finance queries
+    gu_q = ai_client.post(
+        "/api/v1/ai/chat",
+        headers=headers,
+        json={"message": "મારા આ મહિનાના ખર્ચ કેટલા થયા?"},
+    ).json()
+    assert "6,400" in gu_q["reply"]
+
+    sal_q = ai_client.post(
+        "/api/v1/ai/chat",
+        headers=headers,
+        json={"message": "How much salary did I receive this month?"},
+    ).json()
+    assert "50,000" in sal_q["reply"]
+
+    rem_q = ai_client.post(
+        "/api/v1/ai/chat",
+        headers=headers,
+        json={"message": "How much money is left from my income?"},
+    ).json()
+    assert "43,600" in rem_q["reply"]
+
+    why_q = ai_client.post(
+        "/api/v1/ai/chat",
+        headers=headers,
+        json={"message": "Why are my expenses higher this month?"},
+    ).json()
+    assert "Food" in why_q["reply"]
+
+    last10_q = ai_client.post(
+        "/api/v1/ai/chat",
+        headers=headers,
+        json={"message": "Show my last 10 transactions."},
+    ).json()
+    assert last10_q["table"] is not None
+    assert len(last10_q["table"]["rows"]) == 4
+
+    next_m_q = ai_client.post(
+        "/api/v1/ai/chat",
+        headers=headers,
+        json={"message": "Predict my expenses for next month."},
+    ).json()
+    assert "estimate" in next_m_q["reply"].lower()
+
+    # 3) Voice Control App Actions & Execution Safety
+    # 3a. Transfer refusal
+    t_block = ai_client.post(
+        "/api/v1/ai/voice/parse",
+        headers=headers,
+        json={"message": "Transfer 5000 to Rahul", "auto_execute": True},
+    ).json()
+    assert t_block["intent"] == "TRANSFER_BLOCKED"
+
+    # 3b. Direct auto_execute voice expense + duplicate 30s prevention
+    v_add = ai_client.post(
+        "/api/v1/ai/voice/parse",
+        headers=headers,
+        json={"message": "Add ₹250 food expense today", "auto_execute": True},
+    ).json()
+    assert v_add["action_draft"]["status"] == "CONFIRMED"
+    assert "250" in v_add["reply"]
+
+    v_dup = ai_client.post(
+        "/api/v1/ai/voice/parse",
+        headers=headers,
+        json={"message": "Add ₹250 food expense today", "auto_execute": True},
+    ).json()
+    assert "duplicate" in v_dup["reply"].lower()
+
+    # 3c. Change last expense category -> Travel
+    v_edit = ai_client.post(
+        "/api/v1/ai/voice/parse",
+        headers=headers,
+        json={"message": "Change my last expense category to travel", "auto_execute": True},
+    ).json()
+    assert v_edit["intent"] == "EDIT_LAST_CATEGORY"
+    assert "Travel" in v_edit["reply"]
+
+    # 3d. Set monthly budget to 15000
+    v_budget = ai_client.post(
+        "/api/v1/ai/voice/parse",
+        headers=headers,
+        json={"message": "Set monthly budget to 15000", "auto_execute": True},
+    ).json()
+    assert "15,000" in v_budget["reply"]
+
+    # 3e. Delete last expense requires explicit confirmation
+    v_del_prompt = ai_client.post(
+        "/api/v1/ai/voice/parse",
+        headers=headers,
+        json={"message": "Delete the last expense", "auto_execute": True},
+    ).json()
+    assert v_del_prompt["action_draft"]["action_kind"] == "DELETE_TRANSACTION"
+    assert v_del_prompt["action_draft"]["status"] == "PENDING"
+    del_draft_id = v_del_prompt["action_draft"]["draft_id"]
+
+    del_conf = ai_client.post(f"/api/v1/ai/action/confirm/{del_draft_id}", headers=headers)
+    assert del_conf.status_code == 200
+    assert del_conf.json()["status"] == "CONFIRMED"
+
+    # 3f. Voice report download action + verify real endpoint works
+    v_dl = ai_client.post(
+        "/api/v1/ai/voice/parse",
+        headers=headers,
+        json={"message": "Export my yearly transactions to Excel", "auto_execute": True},
+    ).json()
+    assert v_dl["client_action"]["action_type"] == "DOWNLOAD_REPORT"
+    assert v_dl["client_action"]["report_format"] == "excel"
+    ep = v_dl["client_action"]["download_endpoint"]
+    dl_file = ai_client.get(f"/api/v1{ep}", headers=headers)
+    assert dl_file.status_code == 200
+    assert len(dl_file.content) > 100
+
+    # 4) Automatic GPay/PhonePe Screenshot Auto-Save + Failed/Duplicate Rejection + Undo
+    buf = io.BytesIO()
+    Image.new("RGB", (100, 80), color=(240, 248, 244)).save(buf, format="PNG")
+    img_bytes = buf.getvalue()
+
+    # 4a. Failed screenshot MUST NOT auto-save
+    res_fail = ai_client.post(
+        "/api/v1/screenshots/analyze",
+        headers=headers,
+        files={"file": ("failed_gpay.png", img_bytes, "image/png")},
+        data={
+            "ocr_text": "Google Pay\nPayment failed\n₹240.00\nPaid to Food Store\n12 Dec 2026",
+            "auto_save": "true",
+        },
+    )
+    assert res_fail.status_code == 201
+    assert res_fail.json()["auto_saved"] is False
+    assert res_fail.json()["payment_status"] == "FAILED"
+
+    # 4b. Clear Successful GPay screenshot auto-saves automatically
+    res_ok = ai_client.post(
+        "/api/v1/screenshots/analyze",
+        headers=headers,
+        files={"file": ("gpay_ok.png", img_bytes, "image/png")},
+        data={
+            "ocr_text": "Google Pay\nPaid successfully\n₹240.00\nPaid to Food Store\nUPI transaction ID: 998877665544\n06 Dec 2026",
+            "auto_save": "true",
+        },
+    )
+    assert res_ok.status_code == 201, res_ok.text
+    body_ok = res_ok.json()
+    assert body_ok["auto_saved"] is True
+    assert body_ok["payment_status"] == "SUCCESS"
+    assert body_ok["screenshot"]["extracted_category"] == "Food"
+    shot_id = body_ok["screenshot"]["id"]
+
+    # 4c. Duplicate screenshot is blocked from duplicate auto-save
+    res_dup = ai_client.post(
+        "/api/v1/screenshots/analyze",
+        headers=headers,
+        files={"file": ("gpay_ok.png", img_bytes, "image/png")},
+        data={
+            "ocr_text": "Google Pay\nPaid successfully\n₹240.00\nPaid to Food Store\nUPI transaction ID: 998877665544\n06 Dec 2026",
+            "auto_save": "true",
+        },
+    )
+    assert res_dup.status_code == 201
+    assert res_dup.json()["auto_saved"] is False
+    assert res_dup.json()["screenshot"]["is_duplicate"] is True
+
+    # 4d. Undo auto-saved screenshot expense cleanly
+    undo_res = ai_client.post(f"/api/v1/screenshots/{shot_id}/undo", headers=headers)
+    assert undo_res.status_code == 200
+
+    # 5) Smart notifications check-reminders produces daily summary / tips without duplicates
+    rem1 = ai_client.post("/api/v1/notifications/check-reminders", headers=headers)
+    assert rem1.status_code == 200
+    assert rem1.json()["new_reminders_count"] >= 1
+    rem2 = ai_client.post("/api/v1/notifications/check-reminders", headers=headers)
+    assert rem2.status_code == 200
+    assert rem2.json()["new_reminders_count"] == 0

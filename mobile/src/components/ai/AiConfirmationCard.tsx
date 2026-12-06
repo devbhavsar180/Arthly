@@ -31,6 +31,7 @@ export function AiConfirmationCard({
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
+  const isDeleteDraft = draft.action_kind === "DELETE_TRANSACTION";
   const [status, setStatus] = useState<"PENDING" | "CONFIRMED" | "CANCELLED">(draft.status);
   const [txType, setTxType] = useState<TransactionType>(draft.transaction_type);
   const [title, setTitle] = useState(draft.title);
@@ -38,7 +39,7 @@ export function AiConfirmationCard({
   const [categoryName, setCategoryName] = useState(draft.category_name || "Other");
   const [txDate, setTxDate] = useState(draft.transaction_date);
   const [paymentMode, setPaymentMode] = useState(draft.payment_mode || "UPI");
-  const [editing, setEditing] = useState(draft.amount <= 0);
+  const [editing, setEditing] = useState(!isDeleteDraft && draft.amount <= 0);
   const [busy, setBusy] = useState(false);
 
   const filteredCats = useMemo(() => {
@@ -47,6 +48,20 @@ export function AiConfirmationCard({
   }, [categories, txType]);
 
   const handleConfirm = async () => {
+    if (isDeleteDraft) {
+      setBusy(true);
+      try {
+        const res = await mobileApi.aiConfirmAction(draft.draft_id);
+        setStatus("CONFIRMED");
+        onConfirmed?.(res.message);
+      } catch (err) {
+        Alert.alert("Delete Failed", err instanceof ApiError ? err.message : "Could not delete transaction.");
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
     const parsedAmt = parseFloat(amountText);
     if (!title.trim()) {
       Alert.alert("Required", "Please enter a title or description.");
@@ -86,6 +101,19 @@ export function AiConfirmationCard({
     }
   };
 
+  const handleUndo = async () => {
+    setBusy(true);
+    try {
+      const res = await mobileApi.aiUndoAction(draft.draft_id);
+      setStatus("CANCELLED");
+      onConfirmed?.(res.message);
+    } catch (err) {
+      Alert.alert("Undo Failed", err instanceof ApiError ? err.message : "Could not undo transaction.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleCancel = async () => {
     setBusy(true);
     try {
@@ -105,14 +133,24 @@ export function AiConfirmationCard({
         <View style={styles.rowBetween}>
           <View style={styles.rowGap}>
             <Ionicons name="checkmark-circle" size={18} color={colors.sage} />
-            <Text style={[styles.statusTitle, { color: colors.sage }]}>Transaction Saved</Text>
+            <Text style={[styles.statusTitle, { color: colors.sage }]}>
+              {isDeleteDraft ? "Transaction Deleted" : "Transaction Saved"}
+            </Text>
           </View>
           <Text style={styles.badgeText}>
             {currencySymbol}
             {amountText} · {categoryName}
           </Text>
         </View>
-        <Text style={styles.savedSub}>{title} ({txDate})</Text>
+        <View style={styles.rowBetween}>
+          <Text style={styles.savedSub}>{title} ({txDate})</Text>
+          {!isDeleteDraft && (
+            <TouchableOpacity onPress={handleUndo} disabled={busy} style={styles.editChip}>
+              <Ionicons name="arrow-undo-outline" size={13} color={colors.brand} />
+              <Text style={styles.editChipText}>Undo</Text>
+            </TouchableOpacity>
+          )}
+        </View>
       </View>
     );
   }
@@ -120,28 +158,30 @@ export function AiConfirmationCard({
   if (status === "CANCELLED") {
     return (
       <View style={[styles.card, { opacity: 0.7 }]}>
-        <Text style={styles.savedSub}>Cancelled: {title}</Text>
+        <Text style={styles.savedSub}>Cancelled / Undone: {title}</Text>
       </View>
     );
   }
 
   return (
-    <View style={styles.card}>
+    <View style={[styles.card, isDeleteDraft && { borderColor: colors.rose }]}>
       <View style={styles.rowBetween}>
         <View style={styles.rowGap}>
           <Ionicons
-            name={txType === "INCOME" ? "arrow-down-circle" : "arrow-up-circle"}
+            name={isDeleteDraft ? "trash-outline" : txType === "INCOME" ? "arrow-down-circle" : "arrow-up-circle"}
             size={18}
-            color={txType === "INCOME" ? colors.sage : colors.rose}
+            color={isDeleteDraft ? colors.rose : txType === "INCOME" ? colors.sage : colors.rose}
           />
           <Text style={styles.headerTitle}>
-            Confirm {txType === "INCOME" ? "Income" : "Expense"}
+            {isDeleteDraft ? "Confirm Delete Transaction" : `Confirm ${txType === "INCOME" ? "Income" : "Expense"}`}
           </Text>
         </View>
-        <TouchableOpacity onPress={() => setEditing((e) => !e)} style={styles.editChip}>
-          <Ionicons name={editing ? "chevron-up" : "create-outline"} size={14} color={colors.brand} />
-          <Text style={styles.editChipText}>{editing ? "Done" : "Edit"}</Text>
-        </TouchableOpacity>
+        {!isDeleteDraft && (
+          <TouchableOpacity onPress={() => setEditing((e) => !e)} style={styles.editChip}>
+            <Ionicons name={editing ? "chevron-up" : "create-outline"} size={14} color={colors.brand} />
+            <Text style={styles.editChipText}>{editing ? "Done" : "Edit"}</Text>
+          </TouchableOpacity>
+        )}
       </View>
 
       {!editing ? (
@@ -246,13 +286,19 @@ export function AiConfirmationCard({
         <TouchableOpacity style={styles.cancelBtn} onPress={handleCancel} disabled={busy}>
           <Text style={styles.cancelText}>Cancel</Text>
         </TouchableOpacity>
-        <TouchableOpacity style={styles.confirmBtn} onPress={handleConfirm} disabled={busy}>
+        <TouchableOpacity
+          style={[styles.confirmBtn, isDeleteDraft && { backgroundColor: colors.rose }]}
+          onPress={handleConfirm}
+          disabled={busy}
+        >
           {busy ? (
             <ActivityIndicator color="#fff" size="small" />
           ) : (
             <>
-              <Ionicons name="checkmark" size={16} color="#fff" />
-              <Text style={styles.confirmText}>Confirm & Save</Text>
+              <Ionicons name={isDeleteDraft ? "trash" : "checkmark"} size={16} color="#fff" />
+              <Text style={styles.confirmText}>
+                {isDeleteDraft ? "Confirm Delete" : "Confirm & Save"}
+              </Text>
             </>
           )}
         </TouchableOpacity>

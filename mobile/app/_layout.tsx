@@ -4,15 +4,28 @@ import {
   ActivityIndicator,
   DeviceEventEmitter,
   NativeModules,
+  PermissionsAndroid,
   Platform,
   View,
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
+import { getAccessToken, getApiBaseUrl, mobileApi } from "@/lib/api";
 import { AuthProvider, useAuth } from "@/lib/auth-context";
 import { ThemeProvider, useTheme } from "@/lib/theme-context";
 import { COLORS } from "@/lib/format";
 
-const { ShareIntentModule } = NativeModules;
+const { ShareIntentModule, ArthlyNotificationModule } = NativeModules;
+
+function mapNotificationRoute(route: string): string {
+  const clean = (route || "").trim();
+  if (clean === "/savings" || clean === "/(tabs)/savings") return "/(tabs)/savings";
+  if (clean === "/transactions" || clean === "/(tabs)/transactions") return "/(tabs)/transactions";
+  if (clean === "/reports" || clean === "/(tabs)/reports") return "/(tabs)/reports";
+  if (clean === "/budgets") return "/budgets";
+  if (clean === "/ai-assistant") return "/ai-assistant";
+  if (clean === "/dashboard" || clean === "/") return "/(tabs)";
+  return "/notifications";
+}
 
 function RootNavigator() {
   const { user, loading } = useAuth();
@@ -20,6 +33,57 @@ function RootNavigator() {
   const segments = useSegments();
   const router = useRouter();
   const pendingShareUri = useRef<string | null>(null);
+  const pendingNotifRoute = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (Platform.OS !== "android" || !ArthlyNotificationModule) return;
+
+    ArthlyNotificationModule.getInitialNotificationRoute?.()
+      .then((route: string | null) => {
+        if (route) {
+          if (user) {
+            router.push(mapNotificationRoute(route) as any);
+          } else {
+            pendingNotifRoute.current = route;
+          }
+        }
+      })
+      .catch(() => {});
+
+    const tapSub = DeviceEventEmitter.addListener("ArthlyNotificationTap", (route: string) => {
+      if (!route) return;
+      if (user) {
+        router.push(mapNotificationRoute(route) as any);
+      } else {
+        pendingNotifRoute.current = route;
+      }
+    });
+
+    return () => tapSub.remove();
+  }, [user, router]);
+
+  useEffect(() => {
+    if (Platform.OS !== "android" || !user) return;
+    (async () => {
+      try {
+        if (Number(Platform.Version) >= 33) {
+          await PermissionsAndroid.request("android.permission.POST_NOTIFICATIONS" as any);
+        }
+        const [apiUrl, token, prefs] = await Promise.all([
+          getApiBaseUrl(),
+          getAccessToken(),
+          mobileApi.getNotificationPreferences().catch(() => null),
+        ]);
+        const pushOn = prefs ? Boolean(prefs.push_enabled) : true;
+        if (token && ArthlyNotificationModule?.configureBackgroundSync) {
+          ArthlyNotificationModule.configureBackgroundSync(apiUrl, token, 20, 0, pushOn);
+          if (pushOn) {
+            mobileApi.checkSmartReminders().catch(() => {});
+          }
+        }
+      } catch {}
+    })();
+  }, [user]);
 
   useEffect(() => {
     if (Platform.OS !== "android" || !ShareIntentModule) return;
@@ -68,6 +132,10 @@ function RootNavigator() {
         pathname: "/screenshot-import",
         params: { sharedUri: uri },
       });
+    } else if (user && pendingNotifRoute.current) {
+      const rt = pendingNotifRoute.current;
+      pendingNotifRoute.current = null;
+      router.push(mapNotificationRoute(rt) as any);
     }
   }, [user, loading, segments, router]);
 

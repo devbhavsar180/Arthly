@@ -120,31 +120,34 @@ def extract_months_and_periods(
             })
         return periods
 
-    # Relative keywords
-    if any(w in lower for w in ["last month", "previous month", "pichhla mahina", "gaya mahine", "ગયા મહિને"]):
-        y, m = shift_months(now, -1)
-        s_d, e_d = month_bounds(y, m)
-        periods.append({
-            "start": s_d,
-            "end": e_d,
-            "label": f"{calendar.month_name[m]} {y}",
-            "kind": "month",
-            "month": m,
-            "year": y,
-        })
-        return periods
+    # Relative keywords (collect in order of appearance so "compare last month and this month" returns both)
+    rel_candidates: list[tuple[int, dict[str, Any]]] = []
+    last_m_pats = ["last month", "previous month", "pichhla mahina", "pichhle mahine", "gaya mahine", "gaya mahina", "ગયા મહિને", "ગયા મહિનાના"]
+    for pat in last_m_pats:
+        idx = lower.find(pat)
+        if idx >= 0:
+            y, m = shift_months(now, -1)
+            s_d, e_d = month_bounds(y, m)
+            rel_candidates.append((
+                idx,
+                {"start": s_d, "end": e_d, "label": f"{calendar.month_name[m]} {y}", "kind": "month", "month": m, "year": y},
+            ))
+            break
 
-    if any(w in lower for w in ["this month", "current month", "aa mahine", "is mahine", "આ મહિને"]):
-        s_d, e_d = month_bounds(now.year, now.month)
-        periods.append({
-            "start": s_d,
-            "end": e_d,
-            "label": f"{calendar.month_name[now.month]} {now.year}",
-            "kind": "month",
-            "month": now.month,
-            "year": now.year,
-        })
-        return periods
+    this_m_pats = ["this month", "current month", "aa mahine", "aa mahina", "is mahine", "આ મહિને", "આ મહિનાના", "આ મહિનો"]
+    for pat in this_m_pats:
+        idx = lower.find(pat)
+        if idx >= 0:
+            s_d, e_d = month_bounds(now.year, now.month)
+            rel_candidates.append((
+                idx,
+                {"start": s_d, "end": e_d, "label": f"{calendar.month_name[now.month]} {now.year}", "kind": "month", "month": now.month, "year": now.year},
+            ))
+            break
+
+    if rel_candidates:
+        rel_candidates.sort(key=lambda x: x[0])
+        return [item for _, item in rel_candidates]
 
     if any(w in lower for w in ["yesterday", "ગઈકાલે", "ગઈ કાલે"]):
         y_day = now - timedelta(days=1)
@@ -643,3 +646,66 @@ class FinanceIntelligenceService:
             ],
         ) if goals else None
         return {"mode": "status", "goals": goals, "avg_monthly_savings": avg_savings, "cards": cards, "table": table}
+
+    @classmethod
+    def get_recent_transactions_view(
+        cls,
+        db: Session,
+        user_id: str,
+        limit: int = 10,
+        category_keyword: str | None = None,
+        transaction_type: str | None = None,
+        sym: str = "₹",
+    ) -> dict[str, Any]:
+        rows = cls.fetch_transactions(
+            db,
+            user_id,
+            transaction_type=transaction_type,
+            category_keyword=category_keyword,
+        )[: max(1, min(25, limit))]
+        total_amt = sum((float(t.amount) for t in rows), 0.0)
+        cards = [
+            AiSummaryCard(label="Transactions Shown", value=str(len(rows)), tone="brand"),
+            AiSummaryCard(label="Combined Total", value=fmt_money(total_amt, sym), tone="neutral"),
+        ]
+        table = (
+            AiTablePayload(
+                title=f"Recent {category_keyword + ' ' if category_keyword else ''}Transactions ({len(rows)})",
+                headers=["Date", "Title", "Category", "Type", "Amount"],
+                rows=[
+                    [
+                        t.transaction_date.isoformat(),
+                        t.title[:28],
+                        t.category.name if t.category else "Other",
+                        t.transaction_type,
+                        fmt_money(float(t.amount), sym),
+                    ]
+                    for t in rows
+                ],
+            )
+            if rows
+            else None
+        )
+        return {"rows": rows, "total_amount": round(total_amt, 2), "cards": cards, "table": table}
+
+    @classmethod
+    def explain_spending_increase(
+        cls, db: Session, user_id: str, sym: str = "₹"
+    ) -> dict[str, Any]:
+        now = date.today()
+        y_prev, m_prev = shift_months(now, -1)
+        s_prev, e_prev = month_bounds(y_prev, m_prev)
+        s_cur, e_cur = month_bounds(now.year, now.month)
+        p1 = {"start": s_prev, "end": e_prev, "label": f"{calendar.month_name[m_prev]} {y_prev}"}
+        p2 = {"start": s_cur, "end": e_cur, "label": f"{calendar.month_name[now.month]} {now.year}"}
+        comp = cls.compare_periods(db, user_id, p1, p2, sym=sym)
+
+        map_prev = {b["name"]: b["amount"] for b in comp["p1"]["breakdown"]}
+        map_cur = {b["name"]: b["amount"] for b in comp["p2"]["breakdown"]}
+        drivers = []
+        for cat in set(map_prev.keys()) | set(map_cur.keys()):
+            delta = round(map_cur.get(cat, 0.0) - map_prev.get(cat, 0.0), 2)
+            if delta > 0:
+                drivers.append({"category": cat, "delta": delta, "current": map_cur.get(cat, 0.0), "prev": map_prev.get(cat, 0.0)})
+        drivers.sort(key=lambda d: d["delta"], reverse=True)
+        return {**comp, "drivers": drivers[:3], "p1_label": p1["label"], "p2_label": p2["label"]}

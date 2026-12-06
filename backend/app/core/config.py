@@ -46,8 +46,7 @@ class Settings(BaseSettings):
     MSG91_AUTH_KEY: str = ""
     MSG91_TEMPLATE_ID: str = ""
 
-    # Internal Arthly OCR & AI Assistant Settings (100% Local / Zero External AI APIs)
-    OCR_SPACE_API_KEY: str = ""
+    # Internal Arthly OCR & AI Assistant Settings (100% Local / Zero External APIs)
     AI_RATE_LIMIT_PER_MINUTE: int = 30
     AI_MAX_HISTORY_TURNS: int = 10
     AI_RETENTION_DAYS: int = 90

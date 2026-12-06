@@ -69,16 +69,27 @@ export function FloatingAiButton() {
         </View>
       )}
 
-      <View style={styles.fabOuter}>
-        <Animated.View style={[styles.glowRing, { transform: [{ scale: pulse }] }]} />
+      <View style={styles.fabStack}>
         <TouchableOpacity
-          onPress={() => router.push("/ai-assistant")}
-          activeOpacity={0.88}
-          accessibilityLabel="Open Arthly AI Finance Assistant"
-          style={styles.fab}
+          onPress={() => router.push({ pathname: "/ai-assistant", params: { autoVoice: "1" } })}
+          activeOpacity={0.86}
+          accessibilityLabel="Quick Voice AI Command"
+          style={styles.voiceMiniBtn}
         >
-          <Ionicons name="sparkles" size={23} color="#FFFFFF" />
+          <Ionicons name="mic" size={18} color={colors.brand} />
         </TouchableOpacity>
+
+        <View style={styles.fabOuter}>
+          <Animated.View style={[styles.glowRing, { transform: [{ scale: pulse }] }]} />
+          <TouchableOpacity
+            onPress={() => router.push("/ai-assistant")}
+            activeOpacity={0.88}
+            accessibilityLabel="Open Arthly AI Finance Assistant"
+            style={styles.fab}
+          >
+            <Ionicons name="sparkles" size={23} color="#FFFFFF" />
+          </TouchableOpacity>
+        </View>
       </View>
     </View>
   );
@@ -115,6 +126,25 @@ const createStyles = (colors: AppThemeColors) =>
     tipPill: { flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 1 },
     tipText: { fontSize: 11, fontWeight: "700", color: colors.text, flexShrink: 1 },
     closeTip: { padding: 2 },
+    fabStack: {
+      alignItems: "center",
+      gap: 8,
+    },
+    voiceMiniBtn: {
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.brand,
+      alignItems: "center",
+      justifyContent: "center",
+      shadowColor: "#000",
+      shadowOffset: { width: 0, height: 3 },
+      shadowOpacity: 0.18,
+      shadowRadius: 6,
+      elevation: 6,
+    },
     fabOuter: {
       width: 56,
       height: 56,

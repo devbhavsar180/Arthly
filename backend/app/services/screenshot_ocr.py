@@ -1,7 +1,6 @@
-import base64
 import hashlib
 import io
-import json
+import os
 import re
 import shutil
 import subprocess
@@ -10,13 +9,17 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
-import httpx
-from PIL import Image
-from sqlalchemy.orm import Session
+from PIL import Image, ImageEnhance, ImageOps
+from sqlalchemy.orm import Session, joinedload
 
-from app.core.config import get_settings
+from app.models.category import Category
 from app.models.finance_plus import PaymentScreenshot
 from app.models.transaction import Transaction
+from app.services.notification_service import (
+    check_unusual_spending,
+    create_notification,
+    evaluate_budgets_for_user,
+)
 
 SCREENSHOT_CATEGORIES = [
     "Food",
@@ -35,6 +38,7 @@ CATEGORY_KEYWORDS: dict[str, list[str]] = {
         "swiggy", "zomato", "dominos", "domino", "pizza", "mcdonald", "kfc", "burger",
         "starbucks", "cafe", "coffee", "chai", "tea", "restaurant", "dining", "biryani",
         "hotel", "bakery", "sweets", "snacks", "haldiram", "dhaba", "bistro", "eats",
+        "food", "kitchen", "tiffin", "canteen", "juice",
     ],
     "Groceries": [
         "blinkit", "zepto", "instamart", "bigbasket", "dmart", "d-mart", "jiomart",
@@ -50,7 +54,7 @@ CATEGORY_KEYWORDS: dict[str, list[str]] = {
     "Shopping": [
         "amazon", "flipkart", "myntra", "ajio", "nykaa", "meesho", "tatacliq",
         "decathlon", "westside", "zudio", "trends", "pantaloons", "croma", "vijay sales",
-        "apple store", "ikea", "clothing", "fashion", "electronics", "mall",
+        "apple store", "ikea", "clothing", "fashion", "electronics", "mall", "mart",
     ],
     "Entertainment": [
         "bookmyshow", "pvr", "inox", "cinepolis", "netflix", "prime video", "hotstar",
@@ -85,7 +89,7 @@ def _detect_payment_app(text: str, filename: str = "") -> str:
     combined = f"{text}\n{filename}".lower()
     if "google pay" in combined or "gpay" in combined or "tez" in combined or "cicag" in combined:
         return "Google Pay"
-    if "phonepe" in combined or "utr" in combined and "phonepe" in combined:
+    if "phonepe" in combined or ("utr" in combined and "phonepe" in combined):
         return "PhonePe"
     if "paytm" in combined:
         return "Paytm"
@@ -96,6 +100,35 @@ def _detect_payment_app(text: str, filename: str = "") -> str:
     if "cred" in combined:
         return "CRED"
     return "UPI"
+
+
+def detect_payment_status(text: str) -> str:
+    """Identify whether a UPI screenshot represents SUCCESS, FAILED, PENDING, REFUNDED, or UNKNOWN."""
+    lower = (text or "").lower()
+    if not lower.strip():
+        return "UNKNOWN"
+
+    if any(k in lower for k in ["refunded", "refund successful", "refund initiated", "reversed", "money returned"]):
+        return "REFUNDED"
+    if any(k in lower for k in ["payment failed", "transaction failed", "failed", "declined", "unsuccessful", "could not be processed", "payment not completed", "error occurred"]):
+        return "FAILED"
+    if any(k in lower for k in ["payment pending", "pending", "processing", "in progress", "awaiting confirmation", "payment initiated"]):
+        return "PENDING"
+    if any(
+        k in lower
+        for k in [
+            "paid successfully",
+            "payment successful",
+            "transaction successful",
+            "completed",
+            "paid ",
+            "sent successfully",
+            "money sent",
+            "debited",
+        ]
+    ):
+        return "SUCCESS"
+    return "UNKNOWN"
 
 
 def classify_category(merchant_or_desc: str, raw_text: str = "") -> str:
@@ -121,15 +154,23 @@ def _extract_png_text_metadata(image_bytes: bytes) -> str:
 
 
 def _run_local_tesseract(image_bytes: bytes) -> str | None:
-    """Run local Tesseract CLI if installed on the host/container."""
+    """Run local Tesseract CLI (zero external APIs) with contrast preprocessing if installed."""
     tess_bin = shutil.which("tesseract")
     if not tess_bin:
+        win_default = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
+        if os.path.exists(win_default):
+            tess_bin = win_default
+    if not tess_bin:
         return None
+
     tmp_path = None
     try:
-        with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tf:
-            tf.write(image_bytes)
-            tmp_path = tf.name
+        with Image.open(io.BytesIO(image_bytes)) as img:
+            gray = ImageOps.grayscale(img)
+            enhanced = ImageEnhance.Contrast(gray).enhance(1.8)
+            with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tf:
+                enhanced.save(tf, format="PNG")
+                tmp_path = tf.name
         proc = subprocess.run(
             [tess_bin, tmp_path, "stdout", "--psm", "6"],
             capture_output=True,
@@ -143,42 +184,24 @@ def _run_local_tesseract(image_bytes: bytes) -> str | None:
     finally:
         if tmp_path:
             try:
-                import os
                 os.remove(tmp_path)
             except OSError:
                 pass
     return None
 
 
-def _run_ocr_space_api(image_bytes: bytes, filename: str, api_key: str) -> str | None:
-    try:
-        with httpx.Client(timeout=20.0) as client:
-            resp = client.post(
-                "https://api.ocr.space/parse/image",
-                data={"apikey": api_key, "language": "eng", "OCREngine": "2"},
-                files={"file": (filename or "receipt.png", image_bytes)},
-            )
-        if resp.status_code == 200:
-            data = resp.json()
-            parsed = data.get("ParsedResults") or []
-            texts = [p.get("ParsedText", "") for p in parsed if p.get("ParsedText")]
-            return "\n".join(texts).strip() or None
-    except Exception:
-        return None
-    return None
-
-
 def parse_upi_ocr_text(raw_text: str, filename: str = "") -> dict[str, Any]:
-    """Extract structured payment fields from raw UPI / GPay / PhonePe / Paytm receipt text."""
+    """Extract structured payment fields & status from raw UPI / GPay / PhonePe / Paytm text."""
     text = (raw_text or "").strip()
     payment_app = _detect_payment_app(text, filename)
+    payment_status = detect_payment_status(text)
 
     # 1. Extract Transaction ID / UTR / UPI Ref
     tx_id = None
     id_patterns = [
         r"(?:upi\s*(?:transaction|txn)?\s*(?:id|ref(?:erence)?(?:\s*no\.?)?)|utr(?:\s*no\.?)?|transaction\s*id|ref(?:erence)?\s*(?:no|number|id))\s*[:\-]?\s*([A-Za-z0-9]{8,36})",
-        r"\b([0-9]{12})\b",  # Standard 12-digit Indian UPI UTR
-        r"\b(CICAg[A-Za-z0-9_-]{6,30})\b",  # Google Pay ID format
+        r"\b([0-9]{12})\b",
+        r"\b(CICAg[A-Za-z0-9_-]{6,30})\b",
     ]
     for pat in id_patterns:
         m = re.search(pat, text, flags=re.IGNORECASE)
@@ -186,7 +209,7 @@ def parse_upi_ocr_text(raw_text: str, filename: str = "") -> dict[str, Any]:
             tx_id = m.group(1).strip()
             break
 
-    # 2. Extract Amount (prioritize ₹ / Rs. / INR markers, exclude long ref numbers)
+    # 2. Extract Amount (prioritize ₹ / Rs. / INR markers)
     amount: float | None = None
     amt_patterns = [
         r"(?:₹|rs\.?|inr)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)",
@@ -205,7 +228,7 @@ def parse_upi_ocr_text(raw_text: str, filename: str = "") -> dict[str, Any]:
         if amount is not None:
             break
 
-    # 3. Extract Transaction Date
+    # 3. Extract Transaction Date & Optional Time
     tx_date: date | None = None
     date_patterns = [
         (r"\b(\d{4}-\d{2}-\d{2})\b", ["%Y-%m-%d"]),
@@ -232,6 +255,9 @@ def parse_upi_ocr_text(raw_text: str, filename: str = "") -> dict[str, Any]:
         if tx_date:
             break
 
+    time_match = re.search(r"\b(\d{1,2}:\d{2}\s*(?:AM|PM|am|pm)?)\b", text)
+    tx_time_str = time_match.group(1).strip() if time_match else None
+
     # 4. Extract Merchant / Receiver Name
     merchant = None
     merchant_patterns = [
@@ -241,16 +267,14 @@ def parse_upi_ocr_text(raw_text: str, filename: str = "") -> dict[str, Any]:
         m = re.search(pat, text, flags=re.IGNORECASE)
         if m:
             cand = m.group(1).strip().split("\n")[0].strip(" -.,:")
-            # Ignore generic words like "bank account" or "upi"
-            if cand and cand.lower() not in {"bank", "account", "upi", "you", "your bank"}:
+            if cand and cand.lower() not in {"bank", "account", "upi", "you", "your bank", "failed", "pending"}:
                 merchant = cand[:120]
                 break
 
     if not merchant and text:
-        # Look for lines mentioning known merchants
         for line in text.splitlines():
             clean_line = line.strip()
-            if 3 <= len(clean_line) <= 60 and not re.search(r"(paid|successful|completed|upi|utr|bank|₹|\d{6,})", clean_line, re.I):
+            if 3 <= len(clean_line) <= 60 and not re.search(r"(paid|successful|completed|failed|pending|refunded|upi|utr|bank|₹|\d{6,})", clean_line, re.I):
                 merchant = clean_line
                 break
 
@@ -259,11 +283,12 @@ def parse_upi_ocr_text(raw_text: str, filename: str = "") -> dict[str, Any]:
     description_parts = [f"Paid via {payment_app}"]
     if merchant:
         description_parts.append(f"to {merchant}")
+    if tx_time_str:
+        description_parts.append(f"at {tx_time_str}")
     if tx_id:
         description_parts.append(f"(Ref: {tx_id})")
     description = " ".join(description_parts)
 
-    # Confidence calculation
     score = 0.2 if text else 0.0
     if amount is not None:
         score += 0.35
@@ -281,11 +306,41 @@ def parse_upi_ocr_text(raw_text: str, filename: str = "") -> dict[str, Any]:
         "merchant_name": merchant,
         "transaction_id": tx_id,
         "payment_app": payment_app,
+        "payment_status": payment_status,
         "payment_description": description,
         "category": category,
         "raw_ocr_text": text,
         "confidence": round(min(1.0, score), 2),
     }
+
+
+def _resolve_expense_category(db: Session, user_id: str, requested_name: str) -> Category:
+    alias_map = {
+        "others": ["Others", "Other"],
+        "healthcare": ["Healthcare", "Medical"],
+        "bills": ["Bills", "Electricity", "Internet", "Mobile Recharge"],
+    }
+    candidates = [requested_name] + alias_map.get(requested_name.lower(), [])
+    user_cats = (
+        db.query(Category)
+        .filter(Category.user_id == user_id, Category.type == "EXPENSE")
+        .all()
+    )
+    by_lower = {c.name.strip().lower(): c for c in user_cats}
+    for cand in candidates:
+        if cand.lower() in by_lower:
+            return by_lower[cand.lower()]
+    new_cat = Category(
+        user_id=user_id,
+        name=requested_name[:80],
+        type="EXPENSE",
+        color="#2563EB",
+        icon="tag",
+        is_default=False,
+    )
+    db.add(new_cat)
+    db.flush()
+    return new_cat
 
 
 def analyze_screenshot_and_check_duplicates(
@@ -295,12 +350,11 @@ def analyze_screenshot_and_check_duplicates(
     mime_type: str,
     image_bytes: bytes,
     client_ocr_text: str | None = None,
+    auto_save: bool = False,
 ) -> dict[str, Any]:
-    """Run AI/OCR extraction on payment screenshot, detect duplicates, and save PENDING_REVIEW record."""
-    settings = get_settings()
+    """Run local-only OCR/NLP extraction on UPI screenshots, detect status & duplicates, and optionally auto-save."""
     file_hash = compute_sha256(image_bytes)
 
-    # Verify image can be opened safely with Pillow
     try:
         with Image.open(io.BytesIO(image_bytes)) as img:
             img.verify()
@@ -310,10 +364,6 @@ def analyze_screenshot_and_check_duplicates(
     ocr_chunks = []
     if client_ocr_text and client_ocr_text.strip():
         ocr_chunks.append(client_ocr_text.strip())
-    if settings.OCR_SPACE_API_KEY:
-        api_text = _run_ocr_space_api(image_bytes, filename, settings.OCR_SPACE_API_KEY)
-        if api_text:
-            ocr_chunks.append(api_text)
     local_tess = _run_local_tesseract(image_bytes)
     if local_tess:
         ocr_chunks.append(local_tess)
@@ -324,7 +374,25 @@ def analyze_screenshot_and_check_duplicates(
     combined_text = "\n".join(ocr_chunks).strip()
     extracted = parse_upi_ocr_text(combined_text, filename=filename)
 
-    # Duplicate detection
+    # Personalize category using user's AI learning rules if merchant matched prior correction
+    if extracted.get("merchant_name"):
+        try:
+            from app.services.ai.ml_intelligence import MlIntelligenceService
+
+            pred = MlIntelligenceService.predict_category(
+                db=db,
+                user_id=user_id,
+                description=f"{extracted['merchant_name']} {extracted['payment_description']}",
+                transaction_type="EXPENSE",
+            )
+            if pred.get("source") == "USER_FEEDBACK_MEMORY" and pred.get("category_name"):
+                extracted["category"] = pred["category_name"]
+        except Exception:
+            pass
+
+    payment_status = extracted.get("payment_status") or "UNKNOWN"
+
+    # Duplicate detection (strictly user_id scoped)
     is_duplicate = False
     duplicate_reason = None
 
@@ -339,7 +407,7 @@ def analyze_screenshot_and_check_duplicates(
     )
     if dup_file:
         is_duplicate = True
-        duplicate_reason = "This exact payment screenshot was already imported and confirmed."
+        duplicate_reason = "This exact payment screenshot was already imported and saved."
 
     tx_ref = extracted.get("transaction_id")
     if not is_duplicate and tx_ref:
@@ -371,7 +439,66 @@ def analyze_screenshot_and_check_duplicates(
                 f"already exists on {extracted['transaction_date'].isoformat()}."
             )
 
-    requires_attention = extracted.get("amount") is None or float(extracted.get("confidence") or 0) < 0.6
+    confidence = float(extracted.get("confidence") or 0.0)
+    amount_val = extracted.get("amount")
+
+    # Safety Gate for Automatic Expense Creation
+    auto_saved = False
+    auto_save_reason = None
+    saved_tx_id = None
+    status_val = "PENDING_REVIEW"
+
+    if payment_status in ("FAILED", "PENDING", "REFUNDED"):
+        requires_attention = True
+        auto_save_reason = f"Payment status is {payment_status}. Arthly did not add this as a completed expense."
+    elif is_duplicate:
+        requires_attention = True
+        auto_save_reason = duplicate_reason or "Duplicate payment detected — skipped auto-save."
+    elif amount_val is None or amount_val <= 0:
+        requires_attention = True
+        auto_save_reason = "Could not confidently extract payment amount. Please review and enter manually."
+    elif auto_save and payment_status == "SUCCESS" and confidence >= 0.72:
+        # Auto-create verified transaction cleanly via existing business rules
+        cat_obj = _resolve_expense_category(db, user_id, extracted.get("category") or "Others")
+        title_str = (extracted.get("merchant_name") or extracted.get("payment_description") or "UPI Payment")[:160]
+        tx = Transaction(
+            user_id=user_id,
+            transaction_type="EXPENSE",
+            title=title_str,
+            amount=Decimal(str(amount_val)).quantize(Decimal("0.01")),
+            category_id=cat_obj.id,
+            payment_mode="UPI",
+            transaction_date=extracted["transaction_date"],
+            notes=extracted.get("payment_description"),
+            external_ref_id=tx_ref[:128] if tx_ref else None,
+            source="SCREENSHOT_AUTO",
+        )
+        db.add(tx)
+        db.flush()
+
+        status_val = "CONFIRMED"
+        saved_tx_id = tx.id
+        auto_saved = True
+        requires_attention = False
+
+        evaluate_budgets_for_user(db, user_id, tx.transaction_date.month, tx.transaction_date.year)
+        tx_loaded = db.query(Transaction).options(joinedload(Transaction.category)).filter(Transaction.id == tx.id).first()
+        if tx_loaded:
+            check_unusual_spending(db, tx_loaded)
+        create_notification(
+            db=db,
+            user_id=user_id,
+            title=f"Auto-Added {cat_obj.name} Expense: ₹{amount_val:,.0f}",
+            message=f"{title_str} via {extracted.get('payment_app') or 'UPI'} was automatically saved from your shared screenshot.",
+            notification_type="SMART_CAPTURE",
+            severity="success",
+            action_url="/transactions",
+            dedup_key=f"shot_auto:{tx.id}",
+        )
+    else:
+        requires_attention = amount_val is None or confidence < 0.6 or payment_status != "SUCCESS"
+        if auto_save and payment_status != "SUCCESS":
+            auto_save_reason = "Payment status could not be verified as successful. Please review before saving."
 
     record = PaymentScreenshot(
         user_id=user_id,
@@ -380,15 +507,16 @@ def analyze_screenshot_and_check_duplicates(
         upi_transaction_id=tx_ref[:128] if tx_ref else None,
         payment_app=extracted.get("payment_app"),
         merchant_name=extracted.get("merchant_name"),
-        extracted_amount=Decimal(str(extracted["amount"])).quantize(Decimal("0.01")) if extracted.get("amount") else None,
+        extracted_amount=Decimal(str(amount_val)).quantize(Decimal("0.01")) if amount_val else None,
         extracted_date=extracted.get("transaction_date"),
         extracted_category=extracted.get("category") or "Others",
         payment_description=extracted.get("payment_description"),
         raw_ocr_text=extracted.get("raw_ocr_text") or None,
-        confidence_score=float(extracted.get("confidence") or 0.0),
+        confidence_score=confidence,
         is_duplicate=is_duplicate,
         duplicate_reason=duplicate_reason,
-        status="PENDING_REVIEW",
+        status=status_val,
+        linked_transaction_id=saved_tx_id,
     )
     db.add(record)
     db.commit()
@@ -398,4 +526,8 @@ def analyze_screenshot_and_check_duplicates(
         "screenshot": record,
         "requires_attention": requires_attention,
         "date_was_extracted": bool(extracted.get("date_was_extracted")),
+        "payment_status": payment_status,
+        "auto_saved": auto_saved,
+        "auto_save_reason": auto_save_reason,
+        "saved_transaction_id": saved_tx_id,
     }

@@ -203,6 +203,69 @@ class MlIntelligenceService:
             "days_in_month": days_in_month,
         }
 
+    @classmethod
+    def forecast_next_month(
+        cls, db: Session, user_id: str, ref_date: date | None = None
+    ) -> dict[str, Any]:
+        """Predict next month's total expenses using historical monthly linear trend + recurring baseline."""
+        today = ref_date or date.today()
+        cur_fc = cls.forecast_monthly_spending(db, user_id, today)
+        ny, nm = shift_months(today, 1)
+        next_label = f"{calendar.month_name[nm]} {ny}"
+
+        hist_start_y, hist_start_m = shift_months(today, -6)
+        s_hist, _ = month_bounds(hist_start_y, hist_start_m)
+        _, e_cur = month_bounds(today.year, today.month)
+        txs = (
+            db.query(Transaction)
+            .filter(
+                Transaction.user_id == user_id,
+                Transaction.transaction_type == "EXPENSE",
+                Transaction.transaction_date >= s_hist,
+                Transaction.transaction_date <= e_cur,
+            )
+            .all()
+        )
+        month_totals: dict[tuple[int, int], float] = defaultdict(float)
+        for tx in txs:
+            month_totals[(tx.transaction_date.year, tx.transaction_date.month)] += float(tx.amount)
+
+        series = [
+            month_totals[shift_months(today, -k)]
+            for k in range(5, 0, -1)
+            if month_totals[shift_months(today, -k)] > 0
+        ]
+        series.append(cur_fc["predicted_month_spend"])
+
+        non_zero = [v for v in series if v > 0]
+        if len(non_zero) >= 2:
+            arr = np.array(non_zero, dtype=float)
+            x = np.arange(len(arr), dtype=float)
+            slope, intercept = np.polyfit(x, arr, 1)
+            raw_pred = float(intercept + slope * len(arr))
+            # Clamp extreme linear extrapolations to realistic bounds around historical mean
+            avg = float(np.mean(arr))
+            predicted = round(max(avg * 0.65, min(avg * 1.45, raw_pred)), 2)
+        elif len(non_zero) == 1:
+            predicted = round(non_zero[0], 2)
+            avg = non_zero[0]
+        else:
+            predicted = 0.0
+            avg = 0.0
+
+        rec = cls.detect_recurring_expenses(db, user_id, today)
+        rec_baseline = round(sum(r["average_amount"] for r in rec), 2)
+        predicted = round(max(predicted, rec_baseline), 2)
+
+        return {
+            "is_estimate": True,
+            "next_month_label": next_label,
+            "predicted_next_month_spend": predicted,
+            "historical_avg": round(avg, 2),
+            "recurring_baseline": rec_baseline,
+            "months_analyzed": len(non_zero),
+        }
+
     @staticmethod
     def detect_recurring_expenses(db: Session, user_id: str, ref_date: date | None = None) -> list[dict[str, Any]]:
         """Identify expenses repeating across >= 2 distinct months with similar title & amount."""

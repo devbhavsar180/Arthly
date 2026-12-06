@@ -563,6 +563,7 @@ export const api = {
     conversation_id?: string | null;
     language?: "auto" | "en" | "gu" | "hi";
     source?: "text" | "voice";
+    auto_execute?: boolean;
   }) =>
     request<import("@/types").AiChatResponse>("/ai/chat", {
       method: "POST",
@@ -572,11 +573,23 @@ export const api = {
     message: string;
     conversation_id?: string | null;
     language?: "auto" | "en" | "gu" | "hi";
+    auto_execute?: boolean;
   }) =>
     request<import("@/types").AiChatResponse>("/ai/voice/parse", {
       method: "POST",
       body: JSON.stringify({ ...body, source: "voice" }),
     }),
+  aiConfirmAction: (draftId: string) =>
+    request<{ status: string; already_confirmed: boolean; message: string }>(
+      `/ai/action/confirm/${draftId}`,
+      { method: "POST" }
+    ),
+  aiUndoAction: (draftId: string) =>
+    request<{ status: string; message: string }>(`/ai/action/undo/${draftId}`, {
+      method: "POST",
+    }),
+  downloadReportPath: (path: string, filename: string) =>
+    downloadProtectedFile(path, filename),
   aiConfirmExpense: (body: {
     draft_id?: string | null;
     idempotency_key?: string | null;

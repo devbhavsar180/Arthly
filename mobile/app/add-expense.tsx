@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   Alert,
   KeyboardAvoidingView,
+  NativeModules,
   Platform,
   ScrollView,
   StyleSheet,
@@ -33,6 +34,34 @@ export default function AddExpenseScreen() {
   const [notes, setNotes] = useState("");
   const [categories, setCategories] = useState<Category[]>([]);
   const [saving, setSaving] = useState(false);
+
+  const handleVoiceFill = async () => {
+    const mod = Platform.OS === "android" ? NativeModules.ArthlySpeechModule : null;
+    if (!mod?.startVoiceRecognition) {
+      router.push({ pathname: "/ai-assistant", params: { autoVoice: "1" } });
+      return;
+    }
+    try {
+      const res = await mod.startVoiceRecognition("gu", "Speak expense (e.g. 250 food today)");
+      if (!res?.text) return;
+      const parsed = await mobileApi.parseVoiceText({ text: String(res.text), language: "auto" });
+      const first = parsed.transactions?.[0];
+      if (first) {
+        if (first.title) setTitle(first.title);
+        if (first.amount) setAmount(String(first.amount));
+        if (first.transaction_date) setTxDate(first.transaction_date);
+        if (first.payment_mode) setPaymentMode(first.payment_mode as PaymentMode);
+        const matchCat = categories.find(
+          (c) => c.name.toLowerCase() === String(first.category_name || "").toLowerCase()
+        );
+        if (matchCat) setCategoryId(matchCat.id);
+      }
+    } catch (err: any) {
+      if (err?.code !== "CANCELLED") {
+        Alert.alert("Voice Fallback", err?.message || "Use your keyboard mic to enter expense text.");
+      }
+    }
+  };
 
   useEffect(() => {
     mobileApi.listCategories("EXPENSE").then((cats) => {
@@ -82,7 +111,13 @@ export default function AddExpenseScreen() {
           <Ionicons name="close" size={22} color={colors.text} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Add Daily Expense</Text>
-        <View style={{ width: 34 }} />
+        <TouchableOpacity
+          onPress={handleVoiceFill}
+          style={[styles.closeBtn, { backgroundColor: colors.brandSoft }]}
+          accessibilityLabel="Speak to fill expense"
+        >
+          <Ionicons name="mic-outline" size={20} color={colors.brand} />
+        </TouchableOpacity>
       </View>
 
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>

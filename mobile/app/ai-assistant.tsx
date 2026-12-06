@@ -13,7 +13,7 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { ApiError, mobileApi } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
@@ -23,6 +23,7 @@ import { AiChartCard } from "@/components/ai/AiChartCard";
 import { AiConfirmationCard } from "@/components/ai/AiConfirmationCard";
 import {
   AiChatResponse,
+  AiClientAction,
   AiInsightsResponse,
   AiMemoryItem,
   AiSummaryCard,
@@ -44,6 +45,7 @@ interface ChatUiMessage {
   charts?: AiChartPayload[];
   table?: AiTablePayload | null;
   action_draft?: AiTransactionDraft | null;
+  client_action?: AiClientAction | null;
   suggestions?: string[];
   warnings?: string[];
   feedback?: "UP" | "DOWN" | null;
@@ -70,6 +72,7 @@ const STARTER_CHIPS = [
 
 export default function AiAssistantScreen() {
   const router = useRouter();
+  const { autoVoice } = useLocalSearchParams<{ autoVoice?: string }>();
   const { currencySymbol, currencyCode } = useAuth();
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -142,6 +145,7 @@ export default function AiAssistantScreen() {
             charts: m.structured_payload?.charts || [],
             table: m.structured_payload?.table || null,
             action_draft: m.structured_payload?.action_draft || null,
+            client_action: m.structured_payload?.client_action || null,
             suggestions: m.structured_payload?.suggestions || [],
             warnings: m.structured_payload?.warnings || [],
             feedback: m.feedback || null,
@@ -183,6 +187,35 @@ export default function AiAssistantScreen() {
     loadChatAndCategories();
   }, [loadChatAndCategories]);
 
+  const executeClientAction = useCallback(
+    async (action: AiClientAction) => {
+      try {
+        if (action.action_type === "DOWNLOAD_REPORT" && action.download_endpoint) {
+          await mobileApi.downloadReportPath(
+            action.download_endpoint,
+            action.filename || `arthly_report_${Date.now()}.pdf`
+          );
+          Alert.alert("Report Ready", `${action.label} completed.`);
+        } else if (action.action_type === "NAVIGATE" && action.mobile_route) {
+          setTimeout(() => {
+            router.push({
+              pathname: action.mobile_route as any,
+              params: action.params || {},
+            });
+          }, 450);
+        }
+      } catch (err) {
+        Alert.alert(
+          "Action Error",
+          err instanceof ApiError ? err.message : "Could not complete action."
+        );
+      }
+    },
+    [router]
+  );
+
+  const autoVoiceTriggeredRef = useRef(false);
+
   useEffect(() => {
     if (activeTab === "insights") loadInsights();
     if (activeTab === "memory") loadMemories();
@@ -208,12 +241,14 @@ export default function AiAssistantScreen() {
               message: clean,
               conversation_id: conversationId,
               language: selectedLang,
+              auto_execute: true,
             })
           : await mobileApi.aiChat({
               message: clean,
               conversation_id: conversationId,
               language: selectedLang,
               source: "text",
+              auto_execute: false,
             });
 
       setConversationId(res.conversation_id);
@@ -229,6 +264,7 @@ export default function AiAssistantScreen() {
           charts: res.charts,
           table: res.table,
           action_draft: res.action_draft,
+          client_action: res.client_action,
           suggestions: res.suggestions,
           warnings: res.warnings,
           feedback: null,
@@ -237,6 +273,10 @@ export default function AiAssistantScreen() {
 
       if (autoSpeak && res.spoken_reply) {
         speakReply(res.spoken_reply, res.language);
+      }
+
+      if (res.client_action) {
+        await executeClientAction(res.client_action);
       }
     } catch (err) {
       const msg = err instanceof ApiError ? err.message : "Connection failed. Please retry.";
@@ -288,6 +328,16 @@ export default function AiAssistantScreen() {
       setListening(false);
     }
   };
+
+  useEffect(() => {
+    if (autoVoice === "1" && !loadingInit && !autoVoiceTriggeredRef.current) {
+      autoVoiceTriggeredRef.current = true;
+      setTimeout(() => {
+        handleVoiceMic();
+      }, 300);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoVoice, loadingInit]);
 
   const handleClearHistory = () => {
     Alert.alert("Clear Chat History", "Start a fresh AI conversation?", [
@@ -559,6 +609,35 @@ export default function AiAssistantScreen() {
                               if (autoSpeak) speakReply(okMsg, m.language);
                             }}
                           />
+                        )}
+
+                        {m.client_action && (
+                          <TouchableOpacity
+                            onPress={() => executeClientAction(m.client_action!)}
+                            style={{
+                              flexDirection: "row",
+                              alignItems: "center",
+                              gap: 6,
+                              alignSelf: "flex-start",
+                              backgroundColor: colors.brand,
+                              paddingHorizontal: 12,
+                              paddingVertical: 8,
+                              borderRadius: 10,
+                            }}
+                          >
+                            <Ionicons
+                              name={
+                                m.client_action.action_type === "DOWNLOAD_REPORT"
+                                  ? "download-outline"
+                                  : "open-outline"
+                              }
+                              size={15}
+                              color="#fff"
+                            />
+                            <Text style={{ color: "#fff", fontSize: 12, fontWeight: "700" }}>
+                              {m.client_action.label}
+                            </Text>
+                          </TouchableOpacity>
                         )}
 
                         {/* Retry on error */}

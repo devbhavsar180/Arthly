@@ -37,6 +37,8 @@ class AiTransactionDraftOut(BaseModel):
     draft_id: str
     idempotency_key: str
     status: Literal["PENDING", "CONFIRMED", "CANCELLED"] = "PENDING"
+    action_kind: Literal["CREATE_TRANSACTION", "DELETE_TRANSACTION"] = "CREATE_TRANSACTION"
+    target_transaction_id: str | None = None
     transaction_type: Literal["INCOME", "EXPENSE"]
     title: str
     amount: float
@@ -50,11 +52,24 @@ class AiTransactionDraftOut(BaseModel):
     ambiguities: list[str] = Field(default_factory=list)
 
 
+class AiClientAction(BaseModel):
+    action_type: Literal["NAVIGATE", "DOWNLOAD_REPORT"]
+    label: str
+    mobile_route: str | None = None
+    web_route: str | None = None
+    params: dict[str, Any] = Field(default_factory=dict)
+    report_format: Literal["pdf", "excel", "csv"] | None = None
+    report_kind: Literal["summary", "expense", "income"] | None = None
+    download_endpoint: str | None = None
+    filename: str | None = None
+
+
 class AiChatRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=1200)
     conversation_id: str | None = None
     language: Literal["auto", "en", "gu", "hi"] = "auto"
     source: Literal["text", "voice"] = "text"
+    auto_execute: bool = False
 
 
 class AiChatResponse(BaseModel):
@@ -68,6 +83,7 @@ class AiChatResponse(BaseModel):
     charts: list[AiChartPayload] = Field(default_factory=list)
     table: AiTablePayload | None = None
     action_draft: AiTransactionDraftOut | None = None
+    client_action: AiClientAction | None = None
     suggestions: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     created_at: datetime
