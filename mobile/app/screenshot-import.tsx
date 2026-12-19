@@ -3,8 +3,6 @@ import {
   ActivityIndicator,
   Alert,
   Image,
-  NativeModules,
-  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -21,8 +19,6 @@ import { useAuth } from "@/lib/auth-context";
 import { AppThemeColors, useTheme } from "@/lib/theme-context";
 import { formatCurrency, getTodayIso, PAYMENT_MODES } from "@/lib/format";
 import { PaymentScreenshotRecord, ScreenshotAnalyzeResponse, TransactionType } from "@/types";
-
-const { ArthlyOcrModule, ArthlyNotificationModule } = NativeModules;
 
 export default function ScreenshotImportScreen() {
   const { currencySymbol, currencyCode } = useAuth();
@@ -56,40 +52,18 @@ export default function ScreenshotImportScreen() {
   }, []);
 
   const runAnalysis = useCallback(
-    async (
-      uri: string,
-      filename: string,
-      mimeType: string,
-      hintText?: string,
-      autoSave = false
-    ) => {
+    async (uri: string, filename: string, mimeType: string, hintText?: string) => {
       setAnalyzing(true);
       setAnalysis(null);
       try {
-        let localOcrText = (hintText || "").trim();
-        if (!localOcrText && Platform.OS === "android" && ArthlyOcrModule?.extractTextFromImage) {
-          try {
-            const extractedText = await ArthlyOcrModule.extractTextFromImage(uri);
-            if (extractedText && String(extractedText).trim()) {
-              localOcrText = String(extractedText).trim();
-              setOcrHintText(localOcrText);
-            }
-          } catch {
-            // Fall back to server local extraction safely
-          }
-        }
-
         const formData = new FormData();
         formData.append("file", {
           uri,
           name: filename,
           type: mimeType,
         } as any);
-        if (localOcrText) {
-          formData.append("ocr_text", localOcrText);
-        }
-        if (autoSave) {
-          formData.append("auto_save", "true");
+        if (hintText && hintText.trim()) {
+          formData.append("ocr_text", hintText.trim());
         }
         const res = await mobileApi.analyzeScreenshot(formData);
         setAnalysis(res);
@@ -105,19 +79,6 @@ export default function ScreenshotImportScreen() {
           s.payment_description ||
             (s.payment_app ? `Paid via ${s.payment_app}` : "Shared payment screenshot")
         );
-
-        if (res.auto_saved) {
-          loadHistory();
-          if (Platform.OS === "android" && ArthlyNotificationModule?.showLocalNotification) {
-            ArthlyNotificationModule.showLocalNotification(
-              `Expense Auto-Added (${s.extracted_category})`,
-              `${formatCurrency(s.extracted_amount || 0, currencySymbol, currencyCode)} to ${s.merchant_name || s.payment_app || "Merchant"} saved automatically.`,
-              "arthly_alerts",
-              "/transactions",
-              `auto_shot_${s.id}`
-            );
-          }
-        }
       } catch (err) {
         Alert.alert(
           "Extraction Failed",
@@ -125,12 +86,9 @@ export default function ScreenshotImportScreen() {
         );
       } finally {
         setAnalyzing(false);
-        if (Platform.OS === "android" && ArthlyOcrModule?.cleanupTempFile) {
-          ArthlyOcrModule.cleanupTempFile(uri);
-        }
       }
     },
-    [currencyCode, currencySymbol, loadHistory]
+    []
   );
 
   useEffect(() => {
@@ -146,7 +104,7 @@ export default function ScreenshotImportScreen() {
       setImageUri(decoded);
       setImageName(name);
       setImageType(mime);
-      runAnalysis(decoded, name, mime, undefined, true);
+      runAnalysis(decoded, name, mime);
     }
   }, [sharedUri, runAnalysis]);
 
@@ -162,7 +120,7 @@ export default function ScreenshotImportScreen() {
     setImageUri(asset.uri);
     setImageName(name);
     setImageType(mime);
-    await runAnalysis(asset.uri, name, mime, ocrHintText, true);
+    await runAnalysis(asset.uri, name, mime, ocrHintText);
   };
 
   const handleConfirm = async () => {
@@ -258,43 +216,7 @@ export default function ScreenshotImportScreen() {
           </View>
         )}
 
-        {analysis && analysis.auto_saved && (
-          <View style={[styles.card, { borderColor: colors.sage, backgroundColor: colors.sageSoft }]}>
-            <View style={styles.rowBetween}>
-              <Text style={[styles.cardTitle, { color: colors.sage }]}>
-                Auto-Saved from {analysis.screenshot.payment_app || "UPI"}!
-              </Text>
-              <Text style={styles.confBadge}>
-                {analysis.payment_status || "SUCCESS"}
-              </Text>
-            </View>
-            <Text style={{ fontSize: 13, color: colors.text, fontWeight: "700" }}>
-              {formatCurrency(analysis.screenshot.extracted_amount || 0, currencySymbol, currencyCode)} ·{" "}
-              {analysis.screenshot.merchant_name || title} ({analysis.screenshot.extracted_category})
-            </Text>
-            <View style={styles.actionRow}>
-              <TouchableOpacity
-                style={styles.discardBtn}
-                onPress={async () => {
-                  await mobileApi.undoScreenshot(analysis.screenshot.id).catch(() => {});
-                  setAnalysis(null);
-                  loadHistory();
-                  Alert.alert("Undone", "The auto-added expense was removed.");
-                }}
-              >
-                <Text style={styles.discardText}>Undo Auto-Add</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.confirmBtn}
-                onPress={() => router.replace("/(tabs)/transactions")}
-              >
-                <Text style={styles.confirmText}>View Activity</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        )}
-
-        {analysis && !analysis.auto_saved && (
+        {analysis && (
           <View style={styles.card}>
             <View style={styles.rowBetween}>
               <Text style={styles.cardTitle}>
@@ -307,17 +229,10 @@ export default function ScreenshotImportScreen() {
               </Text>
             </View>
 
-<<<<<<< HEAD
             {analysis.confirmation_message && (
               <View style={styles.dupBox}>
                 <Ionicons name="alert-circle-outline" size={18} color={colors.amber} />
                 <Text style={styles.dupText}>{analysis.confirmation_message}</Text>
-=======
-            {analysis.auto_save_reason && (
-              <View style={styles.dupBox}>
-                <Ionicons name="information-circle-outline" size={18} color={colors.amber} />
-                <Text style={styles.dupText}>{analysis.auto_save_reason}</Text>
->>>>>>> 7aa7df2650869f799f573f9317faef5c83486ce8
               </View>
             )}
 

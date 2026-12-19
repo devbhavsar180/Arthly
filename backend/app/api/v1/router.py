@@ -2,11 +2,7 @@ from fastapi import APIRouter
 
 from app.api.v1 import (
     admin,
-<<<<<<< HEAD
     ai_chat,
-=======
-    ai,
->>>>>>> 7aa7df2650869f799f573f9317faef5c83486ce8
     auth,
     budgets,
     categories,
@@ -36,4 +32,3 @@ api_router.include_router(voice.router)
 api_router.include_router(reconciliation.router)
 api_router.include_router(ai_chat.router)
 api_router.include_router(admin.router)
-api_router.include_router(ai.router)

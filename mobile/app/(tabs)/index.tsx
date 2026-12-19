@@ -216,17 +216,10 @@ export default function HomeDashboardScreen() {
           </TouchableOpacity>
           <TouchableOpacity
             style={styles.smartPill}
-            onPress={() => router.push({ pathname: "/ai-assistant", params: { autoVoice: "1" } })}
+            onPress={() => router.push("/voice-entry")}
           >
             <Ionicons name="mic-outline" size={16} color={colors.indigo} />
-            <Text style={styles.smartPillText}>Voice AI</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.smartPill}
-            onPress={() => router.push("/ai-assistant")}
-          >
-            <Ionicons name="sparkles-outline" size={16} color={colors.sage} />
-            <Text style={styles.smartPillText}>Ask AI</Text>
+            <Text style={styles.smartPillText}>Voice</Text>
           </TouchableOpacity>
           <TouchableOpacity
             style={styles.smartPill}

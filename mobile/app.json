@@ -2,11 +2,7 @@
   "expo": {
     "name": "Arthly",
     "slug": "my-expense-tracker",
-<<<<<<< HEAD
-    "version": "1.5.0",
-=======
     "version": "1.6.0",
->>>>>>> 7aa7df2650869f799f573f9317faef5c83486ce8
     "orientation": "portrait",
     "scheme": "arthly",
     "userInterfaceStyle": "dark",
@@ -29,11 +25,7 @@
     },
     "android": {
       "package": "com.arthly.personalfinance",
-<<<<<<< HEAD
-      "versionCode": 7,
-=======
       "versionCode": 8,
->>>>>>> 7aa7df2650869f799f573f9317faef5c83486ce8
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#FAF9F6"

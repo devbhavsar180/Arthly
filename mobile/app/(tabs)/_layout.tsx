@@ -3,7 +3,6 @@ import { StyleSheet, TouchableOpacity, View } from "react-native";
 import { Tabs } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { QuickAddModal } from "@/components/QuickAddModal";
-import { FloatingAiButton } from "@/components/ai/FloatingAiButton";
 import { AppThemeColors, useTheme } from "@/lib/theme-context";
 
 export default function TabLayout() {
@@ -83,7 +82,6 @@ export default function TabLayout() {
         />
       </Tabs>
 
-      <FloatingAiButton />
       <QuickAddModal visible={quickAddOpen} onClose={() => setQuickAddOpen(false)} />
     </>
   );
