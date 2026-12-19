@@ -52,11 +52,12 @@ def _to_screenshot_out(rec: PaymentScreenshot) -> ScreenshotOut:
 async def analyze_payment_screenshot(
     file: UploadFile = File(...),
     ocr_text: str | None = Form(default=None),
+    auto_save: bool = Form(default=False),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Upload or share a UPI payment screenshot for AI/OCR extraction & duplicate check.
-    Never saves the transaction automatically; user confirmation is strictly required.
+    """Upload or share a UPI payment screenshot for local OCR extraction & duplicate check.
+    When auto_save=True, saves automatically ONLY if status is SUCCESS, confidence is high, and no duplicate exists.
     """
     content = await file.read()
     if not content:
@@ -71,6 +72,7 @@ async def analyze_payment_screenshot(
         )
 
     try:
+<<<<<<< HEAD
         res = await run_in_threadpool(
             analyze_screenshot_and_check_duplicates,
             db,
@@ -79,6 +81,16 @@ async def analyze_payment_screenshot(
             file.content_type or "image/png",
             content,
             ocr_text,
+=======
+        res = analyze_screenshot_and_check_duplicates(
+            db=db,
+            user_id=current_user.id,
+            filename=file.filename or "payment_screenshot.png",
+            mime_type=file.content_type or "image/png",
+            image_bytes=content,
+            client_ocr_text=ocr_text,
+            auto_save=auto_save,
+>>>>>>> 7aa7df2650869f799f573f9317faef5c83486ce8
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
@@ -88,8 +100,15 @@ async def analyze_payment_screenshot(
         requires_attention=res["requires_attention"],
         date_was_extracted=res["date_was_extracted"],
         available_categories=SCREENSHOT_CATEGORIES,
+<<<<<<< HEAD
         confirmation_message=res.get("confirmation_message"),
         processing_time_ms=res.get("processing_time_ms"),
+=======
+        payment_status=res["payment_status"],
+        auto_saved=res["auto_saved"],
+        auto_save_reason=res["auto_save_reason"],
+        saved_transaction_id=res["saved_transaction_id"],
+>>>>>>> 7aa7df2650869f799f573f9317faef5c83486ce8
     )
 
 
@@ -208,6 +227,37 @@ def discard_screenshot(
     shot.status = "DISCARDED"
     db.commit()
     return {"message": "Screenshot discarded."}
+
+
+@router.post("/{screenshot_id}/undo")
+def undo_auto_saved_screenshot(
+    screenshot_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Undo an automatically added screenshot expense belonging strictly to current_user."""
+    shot = (
+        db.query(PaymentScreenshot)
+        .filter(
+            PaymentScreenshot.id == screenshot_id,
+            PaymentScreenshot.user_id == current_user.id,
+        )
+        .first()
+    )
+    if not shot:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Screenshot record not found.")
+    if shot.linked_transaction_id:
+        tx = (
+            db.query(Transaction)
+            .filter(Transaction.id == shot.linked_transaction_id, Transaction.user_id == current_user.id)
+            .first()
+        )
+        if tx:
+            db.delete(tx)
+    shot.status = "DISCARDED"
+    shot.linked_transaction_id = None
+    db.commit()
+    return {"message": "Auto-saved screenshot expense undone and removed."}
 
 
 @router.get("/history", response_model=list[ScreenshotOut])

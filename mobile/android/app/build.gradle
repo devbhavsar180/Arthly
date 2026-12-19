@@ -94,8 +94,13 @@ android {
         applicationId 'com.arthly.personalfinance'
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
+<<<<<<< HEAD
         versionCode 7
         versionName "1.5.0"
+=======
+        versionCode 8
+        versionName "1.6.0"
+>>>>>>> 7aa7df2650869f799f573f9317faef5c83486ce8
         ndk {
             abiFilters "arm64-v8a", "armeabi-v7a", "x86_64"
         }
@@ -191,4 +196,8 @@ dependencies {
     } else {
         implementation jscFlavor
     }
+
+    // Native background notifications scheduler & bundled offline on-device OCR
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
+    implementation("com.google.mlkit:text-recognition:16.0.1")
 }

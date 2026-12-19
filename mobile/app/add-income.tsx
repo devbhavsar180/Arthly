@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   Alert,
   KeyboardAvoidingView,
+  NativeModules,
   Platform,
   ScrollView,
   StyleSheet,
@@ -32,6 +33,33 @@ export default function AddIncomeScreen() {
   const [notes, setNotes] = useState("");
   const [categories, setCategories] = useState<Category[]>([]);
   const [saving, setSaving] = useState(false);
+
+  const handleVoiceFill = async () => {
+    const mod = Platform.OS === "android" ? NativeModules.ArthlySpeechModule : null;
+    if (!mod?.startVoiceRecognition) {
+      router.push({ pathname: "/ai-assistant", params: { autoVoice: "1" } });
+      return;
+    }
+    try {
+      const res = await mod.startVoiceRecognition("gu", "Speak income (e.g. Salary 45000 today)");
+      if (!res?.text) return;
+      const parsed = await mobileApi.parseVoiceText({ text: String(res.text), language: "auto" });
+      const first = parsed.transactions?.[0];
+      if (first) {
+        if (first.title) setTitle(first.title);
+        if (first.amount) setAmount(String(first.amount));
+        if (first.transaction_date) setReceivedDate(first.transaction_date);
+        const matchCat = categories.find(
+          (c) => c.name.toLowerCase() === String(first.category_name || "").toLowerCase()
+        );
+        if (matchCat) setCategoryId(matchCat.id);
+      }
+    } catch (err: any) {
+      if (err?.code !== "CANCELLED") {
+        Alert.alert("Voice Fallback", err?.message || "Use your keyboard mic to enter income text.");
+      }
+    }
+  };
 
   useEffect(() => {
     mobileApi.listCategories("INCOME").then((cats) => {
@@ -81,7 +109,13 @@ export default function AddIncomeScreen() {
           <Ionicons name="close" size={22} color={colors.text} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Add Income</Text>
-        <View style={{ width: 34 }} />
+        <TouchableOpacity
+          onPress={handleVoiceFill}
+          style={[styles.closeBtn, { backgroundColor: colors.sageSoft }]}
+          accessibilityLabel="Speak to fill income"
+        >
+          <Ionicons name="mic-outline" size={20} color={colors.sage} />
+        </TouchableOpacity>
       </View>
 
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>

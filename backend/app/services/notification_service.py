@@ -44,11 +44,13 @@ def create_notification(
         return None
     if notification_type in ("GOAL_PROGRESS", "GOAL_COMPLETED") and not prefs.goal_alerts_enabled:
         return None
-    if notification_type == "GOAL_REMINDER" and not prefs.reminders_enabled:
+    if notification_type in ("GOAL_REMINDER", "RECURRING_REMINDER", "DAILY_REMINDER") and not prefs.reminders_enabled:
         return None
     if notification_type == "UNUSUAL_SPENDING" and not prefs.unusual_spending_enabled:
         return None
-    if notification_type == "MONTHLY_SUMMARY" and not prefs.monthly_summary_enabled:
+    if notification_type in ("MONTHLY_SUMMARY", "DAILY_SUMMARY") and not prefs.monthly_summary_enabled:
+        return None
+    if notification_type == "AI_TIP" and not (prefs.reminders_enabled or prefs.unusual_spending_enabled):
         return None
 
     if dedup_key:
@@ -397,6 +399,77 @@ def check_smart_reminders(db: Session, user_id: str) -> list[Notification]:
         )
         if n:
             created.append(n)
+
+    # Daily spending summary / gentle reminder
+    today_exp_total = sum(
+        (
+            float(t.amount)
+            for t in db.query(Transaction)
+            .filter(
+                Transaction.user_id == user_id,
+                Transaction.transaction_type == "EXPENSE",
+                Transaction.transaction_date == today,
+            )
+            .all()
+        ),
+        0.0,
+    )
+    if today_exp_total > 0:
+        n_daily = create_notification(
+            db=db,
+            user_id=user_id,
+            title=f"Today's Spending Summary: ₹{today_exp_total:,.0f}",
+            message=f"Today's total spending is ₹{today_exp_total:,.2f}. Tap to review your expenses or ask Arthly AI.",
+            notification_type="DAILY_SUMMARY",
+            severity="info",
+            action_url="/transactions",
+            dedup_key=f"daily_sum:{today.isoformat()}:{int(today_exp_total)}",
+        )
+        if n_daily:
+            created.append(n_daily)
+
+    # Upcoming recurring payment reminders + weekly AI financial tip (via internal ML engine)
+    try:
+        from app.services.ai.ml_intelligence import MlIntelligenceService
+
+        recurring = MlIntelligenceService.detect_recurring_expenses(db, user_id, today)
+        for rec in recurring[:5]:
+            due_day = int(rec.get("typical_day") or 1)
+            diff_days = due_day - today.day
+            if 0 <= diff_days <= 3:
+                due_txt = "today" if diff_days == 0 else f"in {diff_days} day(s)"
+                n_rec = create_notification(
+                    db=db,
+                    user_id=user_id,
+                    title=f"Recurring Payment Reminder: {rec['title']}",
+                    message=f"Your usual {rec['category_name']} payment (~₹{rec['average_amount']:,.0f}) is typically due {due_txt}.",
+                    notification_type="RECURRING_REMINDER",
+                    severity="info",
+                    action_url="/budgets",
+                    dedup_key=f"rec_rem:{today.year}-{today.month:02d}:{rec['title'].lower()[:40]}",
+                )
+                if n_rec:
+                    created.append(n_rec)
+
+        insights_res = MlIntelligenceService.build_proactive_insights(db, user_id)
+        sav_tips = [i for i in insights_res.insights if i.category in ("SAVINGS", "FORECAST")]
+        if sav_tips:
+            iso_yr, iso_wk, _ = today.isocalendar()
+            tip = sav_tips[0]
+            n_tip = create_notification(
+                db=db,
+                user_id=user_id,
+                title=f"Arthly AI Tip: {tip.title}",
+                message=tip.description,
+                notification_type="AI_TIP",
+                severity="info",
+                action_url="/ai-assistant",
+                dedup_key=f"ai_tip:{iso_yr}-W{iso_wk:02d}",
+            )
+            if n_tip:
+                created.append(n_tip)
+    except Exception:
+        pass
 
     db.commit()
     return created

@@ -445,6 +445,7 @@ export interface ScreenshotAnalyzeResponse {
   requires_attention: boolean;
   date_was_extracted: boolean;
   available_categories: string[];
+<<<<<<< HEAD
   confirmation_message?: string | null;
   processing_time_ms?: number | null;
 }
@@ -486,6 +487,12 @@ export interface AIMessageSendResponse {
   limit_reached: boolean;
   remaining_questions: number;
   limit_message?: string | null;
+=======
+  payment_status?: string;
+  auto_saved?: boolean;
+  auto_save_reason?: string | null;
+  saved_transaction_id?: string | null;
+>>>>>>> 7aa7df2650869f799f573f9317faef5c83486ce8
 }
 
 export interface EnhancedAnalyticsResponse {
@@ -616,5 +623,153 @@ export interface AppConfigItem {
   value: string;
   description?: string | null;
   updated_at: string;
+}
+
+export interface AiSummaryCard {
+  label: string;
+  value: string;
+  subtext?: string | null;
+  tone: "neutral" | "positive" | "negative" | "warning" | "brand";
+}
+
+export interface AiChartDatum {
+  label: string;
+  value: number;
+  secondary_value?: number | null;
+  color?: string | null;
+}
+
+export interface AiChartPayload {
+  chart_type: "pie" | "bar" | "line" | "comparison";
+  title: string;
+  subtitle?: string | null;
+  primary_label: string;
+  secondary_label?: string | null;
+  data: AiChartDatum[];
+}
+
+export interface AiTablePayload {
+  title: string;
+  headers: string[];
+  rows: string[][];
+}
+
+export interface AiTransactionDraft {
+  draft_id: string;
+  idempotency_key: string;
+  status: "PENDING" | "CONFIRMED" | "CANCELLED";
+  action_kind?: "CREATE_TRANSACTION" | "DELETE_TRANSACTION";
+  target_transaction_id?: string | null;
+  transaction_type: TransactionType;
+  title: string;
+  amount: number;
+  category_name: string;
+  category_id?: string | null;
+  payment_mode: string;
+  transaction_date: string;
+  notes?: string | null;
+  confidence: number;
+  predicted_category?: string | null;
+  ambiguities: string[];
+}
+
+export interface AiClientAction {
+  action_type: "NAVIGATE" | "DOWNLOAD_REPORT";
+  label: string;
+  mobile_route?: string | null;
+  web_route?: string | null;
+  params?: Record<string, any>;
+  report_format?: "pdf" | "excel" | "csv" | null;
+  report_kind?: "summary" | "expense" | "income" | null;
+  download_endpoint?: string | null;
+  filename?: string | null;
+}
+
+export interface AiChatResponse {
+  conversation_id: string;
+  message_id: string;
+  reply: string;
+  spoken_reply: string;
+  language: string;
+  intent: string;
+  cards: AiSummaryCard[];
+  charts: AiChartPayload[];
+  table?: AiTablePayload | null;
+  action_draft?: AiTransactionDraft | null;
+  client_action?: AiClientAction | null;
+  suggestions: string[];
+  warnings: string[];
+  created_at: string;
+}
+
+export interface AiHistoryMessage {
+  id: string;
+  conversation_id: string;
+  role: "user" | "assistant";
+  content: string;
+  language: string;
+  intent?: string | null;
+  structured_payload?: {
+    cards?: AiSummaryCard[];
+    charts?: AiChartPayload[];
+    table?: AiTablePayload | null;
+    action_draft?: AiTransactionDraft | null;
+    client_action?: AiClientAction | null;
+    suggestions?: string[];
+    warnings?: string[];
+    spoken_reply?: string;
+  } | null;
+  feedback?: "UP" | "DOWN" | null;
+  created_at: string;
+}
+
+export interface AiHistoryResponse {
+  conversation_id?: string | null;
+  conversations: { id: string; title: string; updated_at: string }[];
+  messages: AiHistoryMessage[];
+  total_messages: number;
+}
+
+export interface AiInsightItem {
+  id: string;
+  title: string;
+  description: string;
+  category: "FORECAST" | "SAVINGS" | "ANOMALY" | "RECURRING" | "BUDGET" | "GOAL";
+  severity: "info" | "warning" | "positive";
+  metric?: string | null;
+  is_estimate: boolean;
+}
+
+export interface AiInsightsResponse {
+  generated_at: string;
+  predicted_month_spend?: number | null;
+  current_month_spend: number;
+  current_month_income: number;
+  current_month_savings: number;
+  insights: AiInsightItem[];
+  recurring_patterns: Record<string, any>[];
+  learned_categories_count: number;
+}
+
+export interface AiMemoryItem {
+  id: string;
+  memory_key: string;
+  memory_value: string;
+  category: "PREFERENCE" | "CATEGORY_RULE" | "GOAL" | "PATTERN";
+  source: string;
+  confidence: number;
+  updated_at: string;
+}
+
+export interface AiExpenseConfirmResponse {
+  status: string;
+  already_confirmed: boolean;
+  transaction_id: string;
+  transaction_type: TransactionType;
+  title: string;
+  amount: number;
+  category_name: string;
+  transaction_date: string;
+  message: string;
 }
 

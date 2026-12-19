@@ -23,12 +23,14 @@ class MainActivity : ReactActivity() {
     // @generated end expo-splashscreen
     super.onCreate(null)
     ShareIntentModule.handleIntent(this, intent)
+    ArthlyNotificationModule.handleTapIntent(intent)
   }
 
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)
     ShareIntentModule.handleIntent(this, intent)
+    ArthlyNotificationModule.handleTapIntent(intent)
   }
 
   /**
