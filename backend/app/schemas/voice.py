@@ -43,7 +43,7 @@ class VoiceConfirmItem(BaseModel):
 
 class VoiceConfirmRequest(BaseModel):
     raw_text: str = Field(..., max_length=2000)
-    language: str = "gu"
+    language: str = "en"
     transactions: list[VoiceConfirmItem] = Field(..., min_length=1)
 
 

@@ -24,7 +24,7 @@ class VoiceEntry(Base):
     user_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
-    language: Mapped[str] = mapped_column(String(20), nullable=False, default="gu")
+    language: Mapped[str] = mapped_column(String(20), nullable=False, default="en")
     raw_text: Mapped[str] = mapped_column(Text, nullable=False)
     recognized_transactions: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="draft")  # draft, confirmed, cancelled

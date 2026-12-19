@@ -224,6 +224,9 @@ class PaymentScreenshot(Base):
     merchant_name: Mapped[str | None] = mapped_column(String(160), nullable=True)
     extracted_amount: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), nullable=True)
     extracted_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    extracted_time: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    transaction_type: Mapped[str] = mapped_column(String(16), nullable=False, default="EXPENSE")
+    payment_mode: Mapped[str | None] = mapped_column(String(32), nullable=True)
     extracted_category: Mapped[str] = mapped_column(String(80), nullable=False, default="Others")
     payment_description: Mapped[str | None] = mapped_column(Text, nullable=True)
     raw_ocr_text: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -241,6 +244,7 @@ class PaymentScreenshot(Base):
     __table_args__ = (
         Index("ix_payment_screenshots_user_hash", "user_id", "file_hash"),
         Index("ix_payment_screenshots_user_ref", "user_id", "upi_transaction_id"),
+        Index("ix_payment_screenshots_user_created", "user_id", "created_at"),
     )
 
 

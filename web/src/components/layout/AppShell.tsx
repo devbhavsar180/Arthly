@@ -36,6 +36,7 @@ const NAV_GROUPS = [
     title: "Overview",
     items: [
       { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
+      { href: "/ai-assistant", label: "Arthly AI", icon: Sparkles },
       { href: "/savings", label: "Savings & Goals", icon: PiggyBank },
       { href: "/budgets", label: "Budgets & Limits", icon: Gauge },
     ],
@@ -271,6 +272,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               )}
             </button>
 
+            <Link
+              href="/ai-assistant"
+              className="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-brand-50 dark:bg-brand-950/60 hover:bg-brand-100 dark:hover:bg-brand-900/60 text-brand-700 dark:text-brand-300 text-xs font-semibold border border-brand-100 dark:border-brand-900 transition"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              Arthly AI
+            </Link>
             <Link
               href="/screenshot-scan"
               className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200/80 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold transition"

@@ -48,4 +48,11 @@ class Transaction(Base):
         Index("ix_transactions_user_date", "user_id", "transaction_date"),
         Index("ix_transactions_user_type_date", "user_id", "transaction_type", "transaction_date"),
         Index("ix_transactions_user_category", "user_id", "category_id"),
+        Index(
+            "ix_transactions_user_type_cat_date",
+            "user_id",
+            "transaction_type",
+            "category_id",
+            "transaction_date",
+        ),
     )

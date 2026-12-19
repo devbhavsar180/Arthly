@@ -31,10 +31,10 @@ import {
 } from "@/types";
 
 const LANGUAGES = [
+  { code: "en", label: "English", speechLang: "en-IN" },
   { code: "gu", label: "ગુજરાતી (Gujarati)", speechLang: "gu-IN" },
   { code: "hi", label: "हिंदी (Hindi)", speechLang: "hi-IN" },
-  { code: "en", label: "English", speechLang: "en-IN" },
-  { code: "auto", label: "Auto Detect", speechLang: "gu-IN" },
+  { code: "auto", label: "Auto Detect", speechLang: "en-IN" },
 ] as const;
 
 const VOICE_EXAMPLES = [
@@ -47,7 +47,7 @@ const VOICE_EXAMPLES = [
 
 export default function VoiceEntryPage() {
   const { user, currencySymbol, currencyCode } = useAuth();
-  const [selectedLang, setSelectedLang] = useState<"gu" | "en" | "hi" | "auto">("gu");
+  const [selectedLang, setSelectedLang] = useState<"gu" | "en" | "hi" | "auto">("en");
   const [rawText, setRawText] = useState("");
   const [isRecording, setIsRecording] = useState(false);
   const [speechSupported, setSpeechSupported] = useState(true);
@@ -125,7 +125,7 @@ export default function VoiceEntryPage() {
     try {
       const recognition = new SpeechRecognition();
       const langConfig = LANGUAGES.find((l) => l.code === selectedLang);
-      recognition.lang = langConfig?.speechLang || "gu-IN";
+      recognition.lang = langConfig?.speechLang || "en-IN";
       recognition.continuous = false;
       recognition.interimResults = true;
 

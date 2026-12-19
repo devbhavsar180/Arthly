@@ -1,0 +1,361 @@
+import io
+import os
+from datetime import date
+
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image, PngImagePlugin
+from sqlalchemy import create_engine, event
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+os.environ["APP_ENV"] = "test"
+os.environ["DATABASE_URL"] = "sqlite:///:memory:"
+
+from app.core.database import Base, get_db  # noqa: E402
+from app.main import app  # noqa: E402
+
+TEST_ENGINE = create_engine(
+    "sqlite:///:memory:",
+    connect_args={"check_same_thread": False},
+    poolclass=StaticPool,
+)
+
+
+@event.listens_for(TEST_ENGINE, "connect")
+def _enable_fk(dbapi_connection, _connection_record):
+    cursor = dbapi_connection.cursor()
+    cursor.execute("PRAGMA foreign_keys=ON")
+    cursor.close()
+
+
+TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=TEST_ENGINE)
+
+
+@pytest.fixture(autouse=True)
+def reset_db():
+    Base.metadata.drop_all(bind=TEST_ENGINE)
+    Base.metadata.create_all(bind=TEST_ENGINE)
+    db = TestingSessionLocal()
+    try:
+        from app.services.seed import seed_system_defaults
+
+        seed_system_defaults(db)
+        db.commit()
+    finally:
+        db.close()
+    yield
+
+
+@pytest.fixture
+def client():
+    def _override_db():
+        db = TestingSessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = _override_db
+    c = TestClient(app)
+    yield c
+    app.dependency_overrides.clear()
+
+
+def _register_user(client: TestClient, email="ai@example.com", password="StrongPassword123!", name="AI User"):
+    res = client.post(
+        "/api/v1/auth/register",
+        json={"full_name": name, "email": email, "password": password},
+    )
+    assert res.status_code == 201, res.text
+    data = res.json()
+    headers = {"Authorization": f"Bearer {data['access_token']}"}
+    return data, headers
+
+
+def _make_png(receipt_meta: str = "", size=(200, 320)) -> bytes:
+    buf = io.BytesIO()
+    img = Image.new("RGB", size, color=(255, 255, 255))
+    if receipt_meta:
+        meta = PngImagePlugin.PngInfo()
+        meta.add_text("receipt", receipt_meta)
+        img.save(buf, format="PNG", pnginfo=meta)
+    else:
+        img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+@pytest.mark.parametrize(
+    "filename,ocr_text,expected_merchant,expected_category,expected_amount",
+    [
+        ("zepto.png", "Paid to Zepto Marketplace ₹429.50 18 Dec 2026 02:15 PM UPI Ref 900100200301", "Zepto", "Groceries", 429.5),
+        ("instamart.png", "Google Pay Paid to Swiggy Instamart ₹680.00 18 Dec 2026 06:40 PM UPI Ref 900100200302", "Swiggy Instamart", "Groceries", 680.0),
+        ("blinkit.png", "PhonePe Paid to Blinkit ₹245 18 Dec 2026 09:05 AM UTR 900100200303", "Blinkit", "Groceries", 245.0),
+        ("bigbasket.png", "Paytm Paid to BigBasket ₹1,250.00 17 Dec 2026", "BigBasket", "Groceries", 1250.0),
+        ("jiomart.png", "Paid to JioMart ₹540.00 17 Dec 2026", "JioMart", "Groceries", 540.0),
+        ("uber.png", "Google Pay Paid to Uber India ₹310.00 18 Dec 2026 08:30 AM UPI Ref 900100200304", "Uber", "Travel", 310.0),
+        ("rapido.png", "PhonePe Paid to Rapido Bike ₹78.00 18 Dec 2026 05:12 PM UTR 900100200305", "Rapido", "Travel", 78.0),
+        ("ola.png", "Paid to Ola Cabs ₹195.00 18 Dec 2026", "Ola", "Travel", 195.0),
+    ],
+)
+def test_screenshot_merchant_detection_and_categories(
+    client: TestClient,
+    filename: str,
+    ocr_text: str,
+    expected_merchant: str,
+    expected_category: str,
+    expected_amount: float,
+):
+    _, headers = _register_user(client)
+    png = _make_png()
+    res = client.post(
+        "/api/v1/screenshots/analyze",
+        headers=headers,
+        files={"file": (filename, png, "image/png")},
+        data={"ocr_text": ocr_text},
+    )
+    assert res.status_code == 201, res.text
+    body = res.json()
+    shot = body["screenshot"]
+    assert shot["merchant_name"] == expected_merchant
+    assert shot["extracted_category"] == expected_category
+    assert shot["extracted_amount"] == expected_amount
+    assert shot["transaction_type"] == "EXPENSE"
+    assert shot["status"] == "PENDING_REVIEW"
+    assert isinstance(body["processing_time_ms"], int)
+    assert body["processing_time_ms"] < 5000
+
+
+def test_screenshot_unclear_and_ambiguous_amount_asks_confirmation(client: TestClient):
+    _, headers = _register_user(client)
+    png = _make_png()
+
+    # Case 1: Completely missing amount
+    res1 = client.post(
+        "/api/v1/screenshots/analyze",
+        headers=headers,
+        files={"file": ("blurry.png", png, "image/png")},
+        data={"ocr_text": "Paid to Zepto order confirmed"},
+    )
+    assert res1.status_code == 201
+    b1 = res1.json()
+    assert b1["screenshot"]["merchant_name"] == "Zepto"
+    assert b1["screenshot"]["extracted_category"] == "Groceries"
+    assert b1["screenshot"]["extracted_amount"] is None
+    assert b1["requires_attention"] is True
+    assert b1["confirmation_message"] is not None
+
+    # Case 2: Multiple conflicting ₹ amounts without Total/Paid label -> must NOT guess!
+    res2 = client.post(
+        "/api/v1/screenshots/analyze",
+        headers=headers,
+        files={"file": ("multi.png", png, "image/png")},
+        data={"ocr_text": "Zepto\nItem A ₹120\nItem B ₹340\nWallet ₹500"},
+    )
+    assert res2.status_code == 201
+    b2 = res2.json()
+    assert b2["screenshot"]["extracted_amount"] is None
+    assert b2["requires_attention"] is True
+    assert "multiple amounts" in (b2["confirmation_message"] or "").lower()
+
+
+def test_screenshot_income_detection_and_time_extraction(client: TestClient):
+    _, headers = _register_user(client)
+    png = _make_png()
+    res = client.post(
+        "/api/v1/screenshots/analyze",
+        headers=headers,
+        files={"file": ("refund.png", png, "image/png")},
+        data={"ocr_text": "Google Pay\nReceived from Swiggy\n₹250.00\n18 Dec 2026 03:45 PM\nRefund credited"},
+    )
+    assert res.status_code == 201
+    shot = res.json()["screenshot"]
+    assert shot["transaction_type"] == "INCOME"
+    assert shot["extracted_amount"] == 250.0
+    assert shot["extracted_time"] == "03:45 PM"
+
+
+def test_default_language_is_english_and_multilingual_chat_detection(client: TestClient):
+    reg, headers = _register_user(client)
+    assert reg["user"]["settings"]["preferred_voice_language"] == "en"
+
+    conv = client.post("/api/v1/ai/conversations", headers=headers, json={}).json()
+    assert conv["language"] == "en"
+
+    # Empty DB English question -> English response
+    r_en = client.post(
+        f"/api/v1/ai/conversations/{conv['id']}/messages",
+        headers=headers,
+        json={"content": "How much did I spend this month?"},
+    )
+    assert r_en.status_code == 200
+    assert r_en.json()["assistant_message"]["language"] == "en"
+    assert "don't have any transactions" in r_en.json()["assistant_message"]["content"].lower()
+
+    # Gujarati question -> Gujarati response
+    r_gu = client.post(
+        f"/api/v1/ai/conversations/{conv['id']}/messages",
+        headers=headers,
+        json={"content": "આ મહિને મારો ખર્ચ કેટલો છે?"},
+    )
+    assert r_gu.status_code == 200
+    assert r_gu.json()["assistant_message"]["language"] == "gu"
+    assert any("\u0A80" <= ch <= "\u0AFF" for ch in r_gu.json()["assistant_message"]["content"])
+
+    # Hindi question -> Hindi response
+    r_hi = client.post(
+        f"/api/v1/ai/conversations/{conv['id']}/messages",
+        headers=headers,
+        json={"content": "इस महीने मेरा खर्च कितना है?"},
+    )
+    assert r_hi.status_code == 200
+    assert r_hi.json()["assistant_message"]["language"] == "hi"
+    assert any("\u0900" <= ch <= "\u097F" for ch in r_hi.json()["assistant_message"]["content"])
+
+
+def test_chat_history_keeps_latest_10_conversations_and_delete(client: TestClient):
+    _, headers = _register_user(client)
+    created_ids = []
+    for i in range(11):
+        res = client.post("/api/v1/ai/conversations", headers=headers, json={"title": f"Chat #{i + 1}"})
+        assert res.status_code == 201, res.text
+        created_ids.append(res.json()["id"])
+
+    hist = client.get("/api/v1/ai/conversations", headers=headers).json()
+    assert len(hist) == 10
+    hist_ids = {c["id"] for c in hist}
+    # Oldest conversation (#1) must be automatically removed; newest (#11) must be first!
+    assert created_ids[0] not in hist_ids
+    assert created_ids[-1] in hist_ids
+    assert hist[0]["id"] == created_ids[-1]
+
+    # Deleting individual conversation works
+    del_res = client.delete(f"/api/v1/ai/conversations/{created_ids[-1]}", headers=headers)
+    assert del_res.status_code == 200
+    hist_after = client.get("/api/v1/ai/conversations", headers=headers).json()
+    assert len(hist_after) == 9
+
+
+def test_15_question_limit_per_conversation_and_reset_on_new_chat(client: TestClient):
+    _, headers = _register_user(client)
+    conv = client.post("/api/v1/ai/conversations", headers=headers, json={}).json()
+    cid = conv["id"]
+
+    # Send 15 user questions -> all succeed
+    for i in range(1, 16):
+        res = client.post(
+            f"/api/v1/ai/conversations/{cid}/messages",
+            headers=headers,
+            json={"content": f"How much did I spend this month? ({i})"},
+        )
+        assert res.status_code == 200, res.text
+        body = res.json()
+        assert body["conversation"]["user_message_count"] == i
+        if i < 15:
+            assert body["limit_reached"] is False
+            assert body["remaining_questions"] == 15 - i
+        else:
+            assert body["limit_reached"] is True
+            assert body["remaining_questions"] == 0
+            assert body["limit_message"] == "You have reached the 15-message limit for this chat. Start a new chat to continue."
+
+    # 16th question MUST be blocked by backend
+    blocked = client.post(
+        f"/api/v1/ai/conversations/{cid}/messages",
+        headers=headers,
+        json={"content": "One more question"},
+    )
+    assert blocked.status_code == 429
+    assert blocked.json()["detail"] == "You have reached the 15-message limit for this chat. Start a new chat to continue."
+
+    # Starting a new chat resets counter cleanly to 0 and keeps old chat in History
+    new_conv = client.post("/api/v1/ai/conversations", headers=headers, json={}).json()
+    assert new_conv["id"] != cid
+    assert new_conv["user_message_count"] == 0
+    assert new_conv["remaining_questions"] == 15
+
+    ok_new = client.post(
+        f"/api/v1/ai/conversations/{new_conv['id']}/messages",
+        headers=headers,
+        json={"content": "How much did I spend this month?"},
+    )
+    assert ok_new.status_code == 200
+    assert ok_new.json()["conversation"]["user_message_count"] == 1
+
+    # Old conversation still exists in history
+    hist = client.get("/api/v1/ai/conversations", headers=headers).json()
+    assert any(c["id"] == cid and c["limit_reached"] is True for c in hist)
+
+
+def test_ai_sql_accuracy_monthly_category_merchant_and_comparison(client: TestClient):
+    _, headers = _register_user(client)
+    cats = client.get("/api/v1/categories", headers=headers).json()
+    cat_id = {c["name"]: c["id"] for c in cats if c["type"] == "EXPENSE"}
+    salary_id = next(c["id"] for c in cats if c["name"] == "Monthly Salary" and c["type"] == "INCOME")
+
+    # Seed deterministic transactions across Nov 2026 and Dec 2026
+    txs = [
+        ("INCOME", "November Salary", 50000.0, salary_id, "2026-11-01"),
+        ("EXPENSE", "Zepto Grocery Order", 1200.0, cat_id["Groceries"], "2026-11-10"),
+        ("EXPENSE", "Swiggy Instamart Snacks", 800.0, cat_id["Groceries"], "2026-11-14"),
+        ("EXPENSE", "Swiggy Dinner", 500.0, cat_id["Food"], "2026-11-15"),
+        ("EXPENSE", "House Rent", 15000.0, cat_id["Rent"], "2026-11-05"),
+        ("EXPENSE", "Zepto Milk", 300.0, cat_id["Groceries"], "2026-12-05"),
+        ("EXPENSE", "Rapido Bike Ride", 120.0, cat_id["Travel"], "2026-12-06"),
+        ("EXPENSE", "Uber Cab", 400.0, cat_id["Travel"], "2026-12-07"),
+    ]
+    for ttype, title, amt, cid_cat, tdate in txs:
+        r = client.post(
+            "/api/v1/transactions",
+            headers=headers,
+            json={
+                "transaction_type": ttype,
+                "title": title,
+                "amount": amt,
+                "category_id": cid_cat,
+                "payment_mode": "UPI",
+                "transaction_date": tdate,
+            },
+        )
+        assert r.status_code == 201, r.text
+
+    conv = client.post("/api/v1/ai/conversations", headers=headers, json={}).json()
+    cid = conv["id"]
+
+    # 1. Monthly expense query (November = 1200 + 800 + 500 + 15000 = 17,500.00; excludes income!)
+    r_nov = client.post(f"/api/v1/ai/conversations/{cid}/messages", headers=headers, json={"content": "How much did I spend in November?"}).json()
+    assert "17,500.00" in r_nov["assistant_message"]["content"]
+    assert r_nov["assistant_message"]["intent"] == "expense_summary"
+
+    # 2. Highest spending category in November (Rent = 15,000.00)
+    r_top = client.post(f"/api/v1/ai/conversations/{cid}/messages", headers=headers, json={"content": "Which category has the highest expense in November?"}).json()
+    assert "Rent" in r_top["assistant_message"]["content"]
+    assert "15,000.00" in r_top["assistant_message"]["content"]
+
+    # 3. Lowest spending category in November (Food = 500.00)
+    r_low = client.post(f"/api/v1/ai/conversations/{cid}/messages", headers=headers, json={"content": "Which category has the lowest expense in November?"}).json()
+    assert "Food" in r_low["assistant_message"]["content"]
+    assert "500.00" in r_low["assistant_message"]["content"]
+
+    # 4. Merchant spend: Zepto in November (1,200.00)
+    r_zepto = client.post(f"/api/v1/ai/conversations/{cid}/messages", headers=headers, json={"content": "How much did I spend at Zepto in November?"}).json()
+    assert "1,200.00" in r_zepto["assistant_message"]["content"]
+
+    # 5. Swiggy must NOT double-count Swiggy Instamart! (Swiggy = 500.00, NOT 1,300.00)
+    r_swiggy = client.post(f"/api/v1/ai/conversations/{cid}/messages", headers=headers, json={"content": "How much did I spend at Swiggy in November?"}).json()
+    assert "500.00" in r_swiggy["assistant_message"]["content"]
+    assert "1,300.00" not in r_swiggy["assistant_message"]["content"]
+
+    # 6. Compare November and December (Nov: 17,500.00 vs Dec: 820.00)
+    r_cmp = client.post(f"/api/v1/ai/conversations/{cid}/messages", headers=headers, json={"content": "Compare November and December."}).json()
+    assert "17,500.00" in r_cmp["assistant_message"]["content"]
+    assert "820.00" in r_cmp["assistant_message"]["content"]
+    assert r_cmp["assistant_message"]["intent"] == "compare_months"
+
+    # 7. Fuzzy typo merchant query (zpeto -> Zepto in Dec = 300.00)
+    r_fuzzy = client.post(f"/api/v1/ai/conversations/{cid}/messages", headers=headers, json={"content": "How much did I spend at zpeto in December?"}).json()
+    assert "300.00" in r_fuzzy["assistant_message"]["content"]
+
+    # 8. Unsupported question clearly states limitation
+    r_unsup = client.post(f"/api/v1/ai/conversations/{cid}/messages", headers=headers, json={"content": "What is the weather in Ahmedabad today?"}).json()
+    assert r_unsup["assistant_message"]["intent"] == "unsupported"

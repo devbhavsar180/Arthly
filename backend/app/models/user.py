@@ -57,7 +57,7 @@ class UserSettings(Base):
     currency_code: Mapped[str] = mapped_column(String(10), nullable=False, default="INR")
     currency_symbol: Mapped[str] = mapped_column(String(8), nullable=False, default="₹")
     theme: Mapped[str] = mapped_column(String(20), nullable=False, default="dark")
-    preferred_voice_language: Mapped[str] = mapped_column(String(20), nullable=False, default="gu")
+    preferred_voice_language: Mapped[str] = mapped_column(String(20), nullable=False, default="en")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_utcnow, onupdate=_utcnow

@@ -202,6 +202,13 @@ export default function HomeDashboardScreen() {
         <View style={styles.smartRow}>
           <TouchableOpacity
             style={styles.smartPill}
+            onPress={() => router.push("/ai-assistant")}
+          >
+            <Ionicons name="sparkles-outline" size={16} color={colors.brand} />
+            <Text style={styles.smartPillText}>Arthly AI</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.smartPill}
             onPress={() => router.push("/screenshot-import")}
           >
             <Ionicons name="scan-outline" size={16} color={colors.brand} />

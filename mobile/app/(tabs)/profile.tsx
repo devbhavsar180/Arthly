@@ -39,7 +39,7 @@ export default function ProfileScreen() {
   const [fullName, setFullName] = useState(user?.full_name || "");
   const [email, setEmail] = useState(user?.email || "");
   const [voiceLang, setVoiceLang] = useState<"gu" | "en" | "hi" | "auto">(
-    user?.settings?.preferred_voice_language || "gu"
+    user?.settings?.preferred_voice_language || "en"
   );
   const [serverUrl, setServerUrl] = useState("");
   const [categories, setCategories] = useState<Category[]>([]);

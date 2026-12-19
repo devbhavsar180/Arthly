@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
-from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
+from starlette.concurrency import run_in_threadpool
 
 from app.core.database import get_db
 from app.core.deps import get_current_user
@@ -33,6 +33,9 @@ def _to_screenshot_out(rec: PaymentScreenshot) -> ScreenshotOut:
         merchant_name=rec.merchant_name,
         extracted_amount=round(float(rec.extracted_amount), 2) if rec.extracted_amount is not None else None,
         extracted_date=rec.extracted_date,
+        extracted_time=getattr(rec, "extracted_time", None),
+        transaction_type=getattr(rec, "transaction_type", None) or "EXPENSE",
+        payment_mode=getattr(rec, "payment_mode", None),
         extracted_category=rec.extracted_category,
         payment_description=rec.payment_description,
         raw_ocr_text=rec.raw_ocr_text,
@@ -68,13 +71,14 @@ async def analyze_payment_screenshot(
         )
 
     try:
-        res = analyze_screenshot_and_check_duplicates(
-            db=db,
-            user_id=current_user.id,
-            filename=file.filename or "payment_screenshot.png",
-            mime_type=file.content_type or "image/png",
-            image_bytes=content,
-            client_ocr_text=ocr_text,
+        res = await run_in_threadpool(
+            analyze_screenshot_and_check_duplicates,
+            db,
+            current_user.id,
+            file.filename or "payment_screenshot.png",
+            file.content_type or "image/png",
+            content,
+            ocr_text,
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
@@ -84,6 +88,8 @@ async def analyze_payment_screenshot(
         requires_attention=res["requires_attention"],
         date_was_extracted=res["date_was_extracted"],
         available_categories=SCREENSHOT_CATEGORIES,
+        confirmation_message=res.get("confirmation_message"),
+        processing_time_ms=res.get("processing_time_ms"),
     )
 
 
@@ -112,10 +118,14 @@ def confirm_screenshot_transaction(
             detail="This screenshot has already been confirmed and saved.",
         )
 
-    # Resolve category cleanly against user's EXPENSE categories (mapping Others <-> Other, etc.)
+    # Resolve category cleanly against user's matching categories (mapping Grocery <-> Groceries, Others <-> Other, etc.)
+    tx_type = payload.transaction_type or shot.transaction_type or "EXPENSE"
     requested_name = payload.category_name.strip()
     alias_map = {
         "others": ["Others", "Other"],
+        "grocery": ["Groceries", "Grocery"],
+        "groceries": ["Groceries", "Grocery"],
+        "transportation": ["Travel", "Transportation"],
         "healthcare": ["Healthcare", "Medical"],
         "bills": ["Bills", "Electricity", "Internet", "Mobile Recharge"],
     }
@@ -123,7 +133,7 @@ def confirm_screenshot_transaction(
 
     user_cats = (
         db.query(Category)
-        .filter(Category.user_id == current_user.id, Category.type == "EXPENSE")
+        .filter(Category.user_id == current_user.id, Category.type == tx_type)
         .all()
     )
     by_lower = {c.name.strip().lower(): c for c in user_cats}
@@ -137,9 +147,9 @@ def confirm_screenshot_transaction(
         cat = Category(
             user_id=current_user.id,
             name=requested_name,
-            type="EXPENSE",
-            color="#2563EB",
-            icon="tag",
+            type=tx_type,
+            color="#059669" if tx_type == "INCOME" else "#2563EB",
+            icon="wallet" if tx_type == "INCOME" else "tag",
             is_default=False,
         )
         db.add(cat)
@@ -149,7 +159,7 @@ def confirm_screenshot_transaction(
 
     tx = Transaction(
         user_id=current_user.id,
-        transaction_type="EXPENSE",
+        transaction_type=tx_type,
         title=payload.title.strip(),
         amount=payload.amount,
         category_id=cat.id,

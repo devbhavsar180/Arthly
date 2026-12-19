@@ -211,6 +211,9 @@ class ScreenshotOut(BaseModel):
     merchant_name: str | None = None
     extracted_amount: float | None = None
     extracted_date: date | None = None
+    extracted_time: str | None = None
+    transaction_type: Literal["EXPENSE", "INCOME"] = "EXPENSE"
+    payment_mode: str | None = None
     extracted_category: str
     payment_description: str | None = None
     raw_ocr_text: str | None = None
@@ -227,12 +230,15 @@ class ScreenshotAnalyzeResponse(BaseModel):
     requires_attention: bool
     date_was_extracted: bool
     available_categories: list[str]
+    confirmation_message: str | None = None
+    processing_time_ms: int | None = None
 
 
 class ScreenshotConfirmRequest(BaseModel):
     title: str = Field(..., min_length=1, max_length=160)
     amount: Decimal = Field(..., gt=Decimal("0"), le=Decimal("9999999999.99"), decimal_places=2)
     category_name: str = Field(..., min_length=1, max_length=80)
+    transaction_type: Literal["EXPENSE", "INCOME"] = "EXPENSE"
     transaction_date: date
     payment_mode: Literal["Cash", "UPI", "Debit Card", "Credit Card", "Other"] = "UPI"
     transaction_id: str | None = Field(default=None, max_length=128)

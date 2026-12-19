@@ -11,7 +11,7 @@ class UserSettingsOut(BaseModel):
     currency_code: str
     currency_symbol: str
     theme: str
-    preferred_voice_language: str = "gu"
+    preferred_voice_language: str = "en"
 
 
 class UserOut(BaseModel):

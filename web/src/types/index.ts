@@ -426,6 +426,9 @@ export interface PaymentScreenshotRecord {
   merchant_name?: string | null;
   extracted_amount?: number | null;
   extracted_date?: string | null;
+  extracted_time?: string | null;
+  transaction_type?: TransactionType;
+  payment_mode?: string | null;
   extracted_category: string;
   payment_description?: string | null;
   raw_ocr_text?: string | null;
@@ -442,6 +445,47 @@ export interface ScreenshotAnalyzeResponse {
   requires_attention: boolean;
   date_was_extracted: boolean;
   available_categories: string[];
+  confirmation_message?: string | null;
+  processing_time_ms?: number | null;
+}
+
+export type AIChatLanguage = "en" | "gu" | "hi" | "auto";
+
+export interface AIMessage {
+  id: string;
+  conversation_id: string;
+  role: "user" | "assistant";
+  content: string;
+  language: string;
+  intent?: string | null;
+  metadata_json?: Record<string, any> | null;
+  created_at: string;
+}
+
+export interface AIConversation {
+  id: string;
+  title: string;
+  language: string;
+  user_message_count: number;
+  max_user_messages: number;
+  remaining_questions: number;
+  limit_reached: boolean;
+  last_message_preview?: string | null;
+  created_at: string;
+  last_activity_at: string;
+}
+
+export interface AIConversationDetail extends AIConversation {
+  messages: AIMessage[];
+}
+
+export interface AIMessageSendResponse {
+  conversation: AIConversation;
+  user_message: AIMessage;
+  assistant_message: AIMessage;
+  limit_reached: boolean;
+  remaining_questions: number;
+  limit_message?: string | null;
 }
 
 export interface EnhancedAnalyticsResponse {

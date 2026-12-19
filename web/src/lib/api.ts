@@ -1,4 +1,7 @@
 import {
+  AIConversation,
+  AIConversationDetail,
+  AIMessageSendResponse,
   AdminAnnouncementItem,
   AdminBudgetRecordOut,
   AdminDashboardStats,
@@ -481,6 +484,7 @@ export const api = {
       title: string;
       amount: number;
       category_name: string;
+      transaction_type?: TransactionType;
       transaction_date: string;
       payment_mode: string;
       transaction_id?: string | null;
@@ -494,6 +498,28 @@ export const api = {
   discardScreenshot: (screenshotId: string) =>
     request<{ message: string }>(`/screenshots/${screenshotId}/discard`, { method: "POST" }),
   getScreenshotHistory: () => request<PaymentScreenshotRecord[]>("/screenshots/history"),
+
+  // Arthly AI Assistant
+  listAIConversations: () => request<AIConversation[]>("/ai/conversations"),
+  createAIConversation: (body?: { title?: string; language?: "en" | "gu" | "hi" | "auto" }) =>
+    request<AIConversation>("/ai/conversations", {
+      method: "POST",
+      body: JSON.stringify(body || { language: "en" }),
+    }),
+  getAIConversation: (conversationId: string) =>
+    request<AIConversationDetail>(`/ai/conversations/${conversationId}`),
+  deleteAIConversation: (conversationId: string) =>
+    request<{ message: string; deleted_id: string }>(`/ai/conversations/${conversationId}`, {
+      method: "DELETE",
+    }),
+  sendAIMessage: (
+    conversationId: string,
+    body: { content: string; language?: "en" | "gu" | "hi" | "auto" }
+  ) =>
+    request<AIMessageSendResponse>(`/ai/conversations/${conversationId}/messages`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
 
   // Enhanced Analytics
   getEnhancedAnalytics: (params: { month?: number; year?: number }) =>

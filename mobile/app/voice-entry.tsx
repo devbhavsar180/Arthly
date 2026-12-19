@@ -20,9 +20,9 @@ import { getTodayIso, PAYMENT_MODES } from "@/lib/format";
 import { CandidateTransaction, Category, PaymentMode, TransactionType } from "@/types";
 
 const LANGUAGES = [
+  { code: "en", label: "English" },
   { code: "gu", label: "ગુજરાતી" },
   { code: "hi", label: "हिंदी" },
-  { code: "en", label: "English" },
   { code: "auto", label: "Auto" },
 ] as const;
 
@@ -38,7 +38,7 @@ export default function MobileVoiceEntryScreen() {
   const { user, currencySymbol } = useAuth();
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
-  const [selectedLang, setSelectedLang] = useState<"gu" | "en" | "hi" | "auto">("gu");
+  const [selectedLang, setSelectedLang] = useState<"gu" | "en" | "hi" | "auto">("en");
   const [rawText, setRawText] = useState("");
   const [parsing, setParsing] = useState(false);
   const [saving, setSaving] = useState(false);

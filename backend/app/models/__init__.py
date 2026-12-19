@@ -1,3 +1,4 @@
+from app.models.ai_chat import AIConversation, AIMessage
 from app.models.category import Category
 from app.models.finance_plus import (
     AdminActivityLog,
@@ -48,4 +49,6 @@ __all__ = [
     "AppConfig",
     "AdminActivityLog",
     "SystemActivityLog",
+    "AIConversation",
+    "AIMessage",
 ]

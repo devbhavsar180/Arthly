@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session, joinedload
 from app.core.database import get_db
 from app.core.deps import get_current_user
 from app.core.security import hash_password, verify_password
+from app.models.ai_chat import AIConversation, AIMessage
 from app.models.category import Category
 from app.models.finance_plus import (
     AppConfig,
@@ -197,6 +198,8 @@ def delete_account(
         )
 
     # Delete child tables in safe FK order
+    db.query(AIMessage).filter(AIMessage.user_id == current_user.id).delete()
+    db.query(AIConversation).filter(AIConversation.user_id == current_user.id).delete()
     db.query(PaymentScreenshot).filter(PaymentScreenshot.user_id == current_user.id).delete()
     db.query(Notification).filter(Notification.user_id == current_user.id).delete()
     db.query(NotificationPreference).filter(NotificationPreference.user_id == current_user.id).delete()

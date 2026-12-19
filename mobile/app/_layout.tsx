@@ -106,6 +106,7 @@ function RootNavigator() {
         <Stack.Screen name="voice-entry" options={{ presentation: "modal" }} />
         <Stack.Screen name="reconciliation" options={{ presentation: "modal" }} />
         <Stack.Screen name="screenshot-import" options={{ presentation: "modal" }} />
+        <Stack.Screen name="ai-assistant" />
         <Stack.Screen name="budgets" />
         <Stack.Screen name="notifications" />
         <Stack.Screen name="admin" />

@@ -33,11 +33,7 @@ def parse_voice_text(
     db: Session = Depends(get_db),
 ):
     """Parse transcribed speech text into structured candidate transactions."""
-    lang = payload.language
-    if lang == "auto" and current_user.settings and current_user.settings.preferred_voice_language:
-        # Use user's preference if set, or let parser detect
-        lang = current_user.settings.preferred_voice_language
-
+    lang = payload.language or "auto"
     result = VoiceParserService.parse_speech_text(payload.text, preferred_language=lang)
     return VoiceParseResponse(**result)
 

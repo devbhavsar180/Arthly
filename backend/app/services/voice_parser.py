@@ -53,7 +53,17 @@ CATEGORY_MAPPINGS = [
         ],
     },
 
-    # EXPENSE categories
+    # EXPENSE categories (specific compound grocery brands BEFORE Food!)
+    {
+        "category": "Groceries",
+        "title": "Groceries",
+        "type": "EXPENSE",
+        "keywords": [
+            "swiggy instamart", "instamart", "zepto", "blinkit", "grofers", "bigbasket", "big basket",
+            "jiomart", "jio mart", "dmart", "d-mart", "groceries", "grocery", "kirana", "ration", "mart", "supermarket",
+            "કરીયાણું", "રાશન", "ગ્રોસરી"
+        ],
+    },
     {
         "category": "Food",
         "title": "Breakfast",
@@ -122,8 +132,8 @@ CATEGORY_MAPPINGS = [
         "title": "Cab / Taxi",
         "type": "EXPENSE",
         "keywords": [
-            "uber", "ola", "cab", "taxi",
-            "ટેક્સી", "ઓલા", "ઉબર"
+            "uber", "ola", "rapido", "indrive", "blusmart", "cab", "taxi",
+            "ટેક્સી", "ઓલા", "ઉબર", "રેપિડો"
         ],
     },
     {
@@ -142,15 +152,6 @@ CATEGORY_MAPPINGS = [
         "keywords": [
             "rent", "bhadu", "room bhadu", "ghar bhadu", "kiraya",
             "ભાડું", "રૂમ ભાડું", "ઘર ભાડું", "કિરાયા"
-        ],
-    },
-    {
-        "category": "Groceries",
-        "title": "Groceries",
-        "type": "EXPENSE",
-        "keywords": [
-            "groceries", "grocery", "kirana", "ration", "mart", "supermarket",
-            "કરીયાણું", "રાશન", "ગ્રોસરી"
         ],
     },
     {

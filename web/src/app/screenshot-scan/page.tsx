@@ -15,7 +15,8 @@ import { AppShell } from "@/components/layout/AppShell";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { formatCurrency, formatDisplayDate, getTodayIso, PAYMENT_MODES } from "@/lib/format";
-import { PaymentScreenshotRecord, ScreenshotAnalyzeResponse } from "@/types";
+import { optimizeScreenshotForUpload } from "@/lib/image-optimize";
+import { PaymentScreenshotRecord, ScreenshotAnalyzeResponse, TransactionType } from "@/types";
 
 export default function ScreenshotScanPage() {
   const { currencySymbol, currencyCode } = useAuth();
@@ -34,6 +35,7 @@ export default function ScreenshotScanPage() {
   const [title, setTitle] = useState("");
   const [amount, setAmount] = useState("");
   const [categoryName, setCategoryName] = useState("Others");
+  const [txType, setTxType] = useState<TransactionType>("EXPENSE");
   const [txDate, setTxDate] = useState(getTodayIso());
   const [paymentMode, setPaymentMode] = useState("UPI");
   const [upiTxId, setUpiTxId] = useState("");
@@ -54,13 +56,21 @@ export default function ScreenshotScanPage() {
 
   const handleSelectFile = (selected: File | null) => {
     if (!selected) return;
+    setPreviewUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return URL.createObjectURL(selected);
+    });
     setFile(selected);
     setError("");
     setSuccessMsg("");
     setAnalysis(null);
-    const url = URL.createObjectURL(selected);
-    setPreviewUrl(url);
   };
+
+  useEffect(() => {
+    return () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    };
+  }, [previewUrl]);
 
   const handleAnalyze = async () => {
     if (!file) {
@@ -71,8 +81,9 @@ export default function ScreenshotScanPage() {
     setError("");
     setSuccessMsg("");
     try {
+      const optimized = await optimizeScreenshotForUpload(file);
       const formData = new FormData();
-      formData.append("file", file);
+      formData.append("file", optimized);
       if (ocrHintText.trim()) {
         formData.append("ocr_text", ocrHintText.trim());
       }
@@ -80,10 +91,11 @@ export default function ScreenshotScanPage() {
       setAnalysis(res);
       const s = res.screenshot;
       setTitle(s.merchant_name || s.payment_description || "UPI Payment");
-      setAmount(s.extracted_amount ? String(s.extracted_amount) : "");
+      setAmount(s.extracted_amount != null ? String(s.extracted_amount) : "");
       setCategoryName(s.extracted_category || "Others");
+      setTxType(s.transaction_type || "EXPENSE");
       setTxDate(s.extracted_date || getTodayIso());
-      setPaymentMode("UPI");
+      setPaymentMode(s.payment_mode || "UPI");
       setUpiTxId(s.upi_transaction_id || "");
       setNotes(
         s.payment_description ||
@@ -111,6 +123,7 @@ export default function ScreenshotScanPage() {
         title: title.trim() || "UPI Payment",
         amount: amt,
         category_name: categoryName || "Others",
+        transaction_type: txType,
         transaction_date: txDate || getTodayIso(),
         payment_mode: paymentMode,
         transaction_id: upiTxId.trim() || null,
@@ -245,8 +258,10 @@ export default function ScreenshotScanPage() {
                       Verify Extracted Payment
                     </h2>
                     <p className="text-xs text-slate-500">
-                      Detected app: {analysis.screenshot.payment_app || "UPI"} · Confidence:{" "}
+                      Detected app: {analysis.screenshot.payment_app || "UPI"}
+                      {analysis.screenshot.extracted_time ? ` · ${analysis.screenshot.extracted_time}` : ""} · Confidence:{" "}
                       {(analysis.screenshot.confidence_score * 100).toFixed(0)}%
+                      {analysis.processing_time_ms != null ? ` · ${analysis.processing_time_ms} ms` : ""}
                     </p>
                   </div>
                   <span
@@ -259,6 +274,16 @@ export default function ScreenshotScanPage() {
                     {analysis.requires_attention ? "Needs Review" : "Ready"}
                   </span>
                 </div>
+
+                {analysis.confirmation_message && (
+                  <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-bold">Confirmation Required</p>
+                      <p>{analysis.confirmation_message}</p>
+                    </div>
+                  </div>
+                )}
 
                 {analysis.screenshot.is_duplicate && (
                   <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 flex items-start gap-2">
@@ -319,6 +344,19 @@ export default function ScreenshotScanPage() {
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-semibold text-slate-600 mb-1">
+                      Transaction Type
+                    </label>
+                    <select
+                      value={txType}
+                      onChange={(e) => setTxType(e.target.value as TransactionType)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                    >
+                      <option value="EXPENSE">Expense</option>
+                      <option value="INCOME">Income</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">
                       Transaction Date
                     </label>
                     <input
@@ -329,22 +367,23 @@ export default function ScreenshotScanPage() {
                       className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
                     />
                   </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">
-                      Payment Mode
-                    </label>
-                    <select
-                      value={paymentMode}
-                      onChange={(e) => setPaymentMode(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                    >
-                      {PAYMENT_MODES.map((pm) => (
-                        <option key={pm} value={pm}>
-                          {pm}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    Payment Mode
+                  </label>
+                  <select
+                    value={paymentMode}
+                    onChange={(e) => setPaymentMode(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                  >
+                    {PAYMENT_MODES.map((pm) => (
+                      <option key={pm} value={pm}>
+                        {pm}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
                 <div>

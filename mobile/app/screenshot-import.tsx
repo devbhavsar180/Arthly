@@ -18,7 +18,7 @@ import { ApiError, mobileApi } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { AppThemeColors, useTheme } from "@/lib/theme-context";
 import { formatCurrency, getTodayIso, PAYMENT_MODES } from "@/lib/format";
-import { PaymentScreenshotRecord, ScreenshotAnalyzeResponse } from "@/types";
+import { PaymentScreenshotRecord, ScreenshotAnalyzeResponse, TransactionType } from "@/types";
 
 export default function ScreenshotImportScreen() {
   const { currencySymbol, currencyCode } = useAuth();
@@ -41,6 +41,7 @@ export default function ScreenshotImportScreen() {
   const [title, setTitle] = useState("");
   const [amount, setAmount] = useState("");
   const [categoryName, setCategoryName] = useState("Others");
+  const [txType, setTxType] = useState<TransactionType>("EXPENSE");
   const [txDate, setTxDate] = useState(getTodayIso());
   const [paymentMode, setPaymentMode] = useState("UPI");
   const [upiTxId, setUpiTxId] = useState("");
@@ -68,10 +69,11 @@ export default function ScreenshotImportScreen() {
         setAnalysis(res);
         const s = res.screenshot;
         setTitle(s.merchant_name || s.payment_description || "UPI Payment");
-        setAmount(s.extracted_amount ? String(s.extracted_amount) : "");
+        setAmount(s.extracted_amount != null ? String(s.extracted_amount) : "");
         setCategoryName(s.extracted_category || "Others");
+        setTxType(s.transaction_type || "EXPENSE");
         setTxDate(s.extracted_date || getTodayIso());
-        setPaymentMode("UPI");
+        setPaymentMode(s.payment_mode || "UPI");
         setUpiTxId(s.upi_transaction_id || "");
         setNotes(
           s.payment_description ||
@@ -134,6 +136,7 @@ export default function ScreenshotImportScreen() {
         title: title.trim() || "UPI Payment",
         amount: amt,
         category_name: categoryName || "Others",
+        transaction_type: txType,
         transaction_date: txDate || getTodayIso(),
         payment_mode: paymentMode,
         transaction_id: upiTxId.trim() || null,
@@ -217,12 +220,21 @@ export default function ScreenshotImportScreen() {
           <View style={styles.card}>
             <View style={styles.rowBetween}>
               <Text style={styles.cardTitle}>
-                Review Extracted Expense ({analysis.screenshot.payment_app || "UPI"})
+                Review Extracted ({analysis.screenshot.payment_app || "UPI"}
+                {analysis.screenshot.extracted_time ? ` · ${analysis.screenshot.extracted_time}` : ""})
               </Text>
               <Text style={styles.confBadge}>
-                {(analysis.screenshot.confidence_score * 100).toFixed(0)}% conf
+                {(analysis.screenshot.confidence_score * 100).toFixed(0)}%
+                {analysis.processing_time_ms != null ? ` · ${analysis.processing_time_ms}ms` : ""}
               </Text>
             </View>
+
+            {analysis.confirmation_message && (
+              <View style={styles.dupBox}>
+                <Ionicons name="alert-circle-outline" size={18} color={colors.amber} />
+                <Text style={styles.dupText}>{analysis.confirmation_message}</Text>
+              </View>
+            )}
 
             {analysis.screenshot.is_duplicate && (
               <View style={styles.dupBox}>
@@ -244,6 +256,21 @@ export default function ScreenshotImportScreen() {
               onChangeText={setAmount}
               placeholder="Enter extracted amount"
             />
+
+            <Text style={styles.label}>Transaction Type</Text>
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              {(["EXPENSE", "INCOME"] as TransactionType[]).map((t) => (
+                <TouchableOpacity
+                  key={t}
+                  onPress={() => setTxType(t)}
+                  style={[styles.chip, txType === t && styles.chipActive]}
+                >
+                  <Text style={[styles.chipText, txType === t && styles.chipTextActive]}>
+                    {t === "EXPENSE" ? "Expense" : "Income"}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
 
             <Text style={styles.label}>Category</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false}>
