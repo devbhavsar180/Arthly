@@ -317,6 +317,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           {children}
         </main>
       </div>
+
+      {/* Floating Arthly AI quick-access button (hidden on AI page itself) */}
+      {!pathname.startsWith("/ai-assistant") && (
+        <Link
+          href="/ai-assistant"
+          aria-label="Open Arthly AI Assistant"
+          title="Ask Arthly AI"
+          className="fixed bottom-6 right-6 z-40 inline-flex items-center gap-2 px-4 py-3 rounded-full bg-brand-600 hover:bg-brand-700 text-white text-sm font-semibold shadow-lg shadow-brand-600/30 hover:scale-105 active:scale-95 transition-all"
+        >
+          <Sparkles className="w-4 h-4" />
+          <span className="hidden sm:inline">Arthly AI</span>
+        </Link>
+      )}
     </div>
   );
 }

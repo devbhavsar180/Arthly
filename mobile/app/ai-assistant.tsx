@@ -202,6 +202,10 @@ export default function MobileAIAssistantScreen() {
               limit_reached: true,
             });
           }
+        } else if (err instanceof ApiError && err.status === 404) {
+          setErrorMsg(
+            "Arthly AI endpoint was not found on this server. Make sure the latest backend is deployed (git push to Render) or switch Server URL to your local backend."
+          );
         } else {
           setErrorMsg(
             err instanceof ApiError

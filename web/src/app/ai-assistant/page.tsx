@@ -335,6 +335,10 @@ export default function ArthlyAIAssistantPage() {
               limit_reached: true,
             });
           }
+        } else if (err instanceof ApiError && err.status === 404) {
+          setError(
+            "Arthly AI endpoint was not found on this server. Make sure the latest backend is deployed or pointing to your local server."
+          );
         } else {
           setError(err instanceof ApiError ? err.message : "Failed to get response from Arthly AI.");
         }

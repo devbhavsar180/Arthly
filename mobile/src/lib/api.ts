@@ -157,15 +157,28 @@ async function request<T>(
 
   if (!res.ok) {
     let message = `Request failed (${res.status})`;
+    let hasDetail = false;
     try {
       const payload = await res.json();
       if (typeof payload.detail === "string") {
         message = payload.detail;
+        hasDetail = true;
       } else if (Array.isArray(payload.detail)) {
         message = payload.detail.map((d: any) => d.msg).join(", ");
+        hasDetail = true;
       }
     } catch {
-      // ignore non-json errors
+      // ignore non-json errors (e.g. Render/Cloudflare proxy responses)
+    }
+    if (!hasDetail) {
+      if (res.status === 429) {
+        const retryAfter = res.headers.get("retry-after");
+        message = retryAfter
+          ? `Server is temporarily busy (rate limit). Please wait ${retryAfter} seconds and try again.`
+          : "Too many requests right now (Render/proxy limit). Please wait a few seconds and try again.";
+      } else if (res.status === 502 || res.status === 503 || res.status === 504) {
+        message = "Server is waking up or temporarily unavailable. Please wait 30 seconds and retry.";
+      }
     }
     throw new ApiError(message, res.status);
   }
