@@ -164,6 +164,10 @@ class NotificationOut(BaseModel):
     is_read: bool
     action_url: str | None = None
     metadata_json: dict[str, Any] | None = None
+    delivery_status: str = "PENDING"
+    delivery_attempts: int = 0
+    delivery_error: str | None = None
+    delivered_at: datetime | None = None
     created_at: datetime
 
 
@@ -181,8 +185,12 @@ class NotificationPreferenceOut(BaseModel):
     unusual_spending_enabled: bool
     monthly_summary_enabled: bool
     reminders_enabled: bool
+    transaction_alerts_enabled: bool = True
+    bill_reminders_enabled: bool = True
     push_enabled: bool
     web_push_enabled: bool
+    tts_auto_speak: bool = False
+    tts_language: str = "en"
     expo_push_token: str | None = None
 
 
@@ -192,8 +200,12 @@ class NotificationPreferenceUpdate(BaseModel):
     unusual_spending_enabled: bool | None = None
     monthly_summary_enabled: bool | None = None
     reminders_enabled: bool | None = None
+    transaction_alerts_enabled: bool | None = None
+    bill_reminders_enabled: bool | None = None
     push_enabled: bool | None = None
     web_push_enabled: bool | None = None
+    tts_auto_speak: bool | None = None
+    tts_language: Literal["en", "gu", "hi", "auto"] | None = None
     expo_push_token: str | None = Field(default=None, max_length=255)
 
 

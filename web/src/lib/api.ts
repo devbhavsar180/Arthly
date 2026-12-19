@@ -471,6 +471,15 @@ export const api = {
       "/notifications/check-reminders",
       { method: "POST" }
     ),
+  sendTestNotification: () =>
+    request<{ message: string; notification: AppNotification | null }>("/notifications/test", {
+      method: "POST",
+    }),
+  syncNotificationReceipts: () =>
+    request<{ checked: number; confirmed: number; failed: number; invalid_tokens: number }>(
+      "/notifications/sync-receipts",
+      { method: "POST" }
+    ),
 
   // Payment Screenshot AI/OCR
   analyzeScreenshot: (formData: FormData) =>

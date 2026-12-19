@@ -3,8 +3,8 @@ from datetime import date
 from decimal import Decimal
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import asc, desc
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
+from sqlalchemy import asc, case, desc, func
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.database import get_db
@@ -19,7 +19,12 @@ from app.schemas.transaction import (
     TransactionUpdate,
 )
 from app.services.analytics import serialize_transaction
-from app.services.notification_service import check_unusual_spending, evaluate_budgets_for_user
+from app.services.notification_service import (
+    check_unusual_spending,
+    deliver_push_for_notification_ids,
+    evaluate_budgets_for_user,
+    notify_transaction_added,
+)
 
 router = APIRouter(prefix="/transactions", tags=["Transactions"])
 
@@ -77,16 +82,25 @@ def list_transactions(
             Transaction.transaction_date <= date(year, 12, 31),
         )
 
-    all_matching = q.all()
-    total_count = len(all_matching)
-    total_income = sum(
-        (Decimal(t.amount) for t in all_matching if t.transaction_type == "INCOME"),
-        Decimal("0.00"),
+    # Fast SQL aggregate summary instead of loading every matching row into memory
+    agg = (
+        q.order_by(None)
+        .with_entities(
+            func.count(Transaction.id),
+            func.coalesce(
+                func.sum(case((Transaction.transaction_type == "INCOME", Transaction.amount), else_=0)),
+                0,
+            ),
+            func.coalesce(
+                func.sum(case((Transaction.transaction_type == "EXPENSE", Transaction.amount), else_=0)),
+                0,
+            ),
+        )
+        .one()
     )
-    total_expenses = sum(
-        (Decimal(t.amount) for t in all_matching if t.transaction_type == "EXPENSE"),
-        Decimal("0.00"),
-    )
+    total_count = int(agg[0] or 0)
+    total_income = Decimal(str(agg[1] or 0))
+    total_expenses = Decimal(str(agg[2] or 0))
 
     sort_col = {
         "date": Transaction.transaction_date,
@@ -117,6 +131,7 @@ def list_transactions(
 @router.post("", response_model=TransactionOut, status_code=status.HTTP_201_CREATED)
 def create_transaction(
     payload: TransactionCreate,
+    background_tasks: BackgroundTasks,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -158,10 +173,25 @@ def create_transaction(
         .filter(Transaction.id == tx.id)
         .first()
     )
+    notif_ids: list[str] = []
+    currency_sym = (
+        current_user.settings.currency_symbol
+        if current_user.settings and current_user.settings.currency_symbol
+        else "₹"
+    )
+    added_notif = notify_transaction_added(db, tx, currency_symbol=currency_sym)
+    if added_notif:
+        notif_ids.append(added_notif.id)
+
     if tx.transaction_type == "EXPENSE":
-        evaluate_budgets_for_user(db, current_user.id, tx.transaction_date.month, tx.transaction_date.year)
-        check_unusual_spending(db, tx)
+        budget_notifs = evaluate_budgets_for_user(db, current_user.id, tx.transaction_date.month, tx.transaction_date.year)
+        notif_ids.extend(n.id for n in budget_notifs)
+        unusual = check_unusual_spending(db, tx)
+        if unusual:
+            notif_ids.append(unusual.id)
     db.commit()
+    if notif_ids:
+        background_tasks.add_task(deliver_push_for_notification_ids, notif_ids)
     return serialize_transaction(tx)
 
 

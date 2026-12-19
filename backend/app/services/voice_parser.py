@@ -3,6 +3,8 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
+from app.services.screenshot_ocr import detect_merchant_and_category
+
 
 # Keyword to Category & English Title dictionary
 CATEGORY_MAPPINGS = [
@@ -124,7 +126,7 @@ CATEGORY_MAPPINGS = [
         "type": "EXPENSE",
         "keywords": [
             "petrol", "petrolnu", "diesel", "fuel", "gas", "cng",
-            "પેટ્રોલ", "ડીઝલ", "ગેસ"
+            "પેટ્રોલ", "પેટ્રોલમાં", "ડીઝલ", "ગેસ", "पेट्रोल", "डीज़ल"
         ],
     },
     {
@@ -169,7 +171,7 @@ CATEGORY_MAPPINGS = [
         "type": "EXPENSE",
         "keywords": [
             "shakbhaji", "shak", "sabzi", "vegetables", "fal", "fruits", "tameta", "bataka",
-            "શાકભાજી", "શાક", "ફળ", "ફળો"
+            "શાકભાજી", "શાક", "ફળ", "ફળો", "सब्जी", "सब्ज़ी", "फल"
         ],
     },
     {
@@ -249,14 +251,21 @@ NUMBER_WORDS = {
 INCOME_ACTION_KEYWORDS = [
     "malya", "malyo", "malyu", "mali", "aavya", "aavyo", "aavu", "aayi", "aaye",
     "received", "credited", "got", "earned", "mila", "mile", "mili",
-    "મળ્યા", "મળ્યું", "આવ્યા", "ક્રેડિટ", "મળ્યો"
+    "મળ્યા", "મળ્યું", "આવ્યા", "ક્રેડિટ", "મળ્યો", "મેળવ્યા", "मिले", "मिला", "मिली"
 ]
 
 EXPENSE_ACTION_KEYWORDS = [
     "kharchya", "kharchyo", "kharch", "aapya", "aapo", "bharavyu", "bharyu", "bharvu", "chukavyu",
     "spent", "paid", "gave", "bought", "kharcha", "diye", "bhara", "lagaya",
-    "ખર્ચ્યા", "આપ્યા", "ભરાવ્યું", "ભર્યું", "ચૂકવ્યું"
+    "ખર્ચ્યા", "ખર્ચ", "આપ્યા", "ભરાવ્યું", "ભર્યું", "ચૂકવ્યું", "खर्च", "दिए", "खरीदा"
 ]
+
+
+def _kw_matches(keyword: str, text_lower: str) -> bool:
+    """Word-boundary match for ASCII, safe substring match for Gujarati/Devanagari Unicode tokens."""
+    if keyword.isascii():
+        return re.search(r"\b" + re.escape(keyword) + r"\b", text_lower) is not None
+    return keyword in text_lower
 
 
 class VoiceParserService:
@@ -319,8 +328,12 @@ class VoiceParserService:
         # Look for numbers near currency indicators first
         match = re.search(r"(?:₹|rs\.?|inr|rupiya|rupaye|rupees)?\s*(\d+(?:\.\d{1,2})?)\s*(?:/-|rs\.?|inr|rupiya|rupiyanu|rupaye|rupees)?", cleaned, re.IGNORECASE)
         
-        # Priority to amount right before or after currency words
-        pattern_curr = re.search(r"(\d+(?:\.\d{1,2})?)\s*(?:rupiya|rupiyanu|rupaye|rupees|rs|inr)", cleaned, re.IGNORECASE)
+        # Priority to amount right before or after currency words (English, Gujarati, Hindi)
+        pattern_curr = re.search(
+            r"(\d+(?:\.\d{1,2})?)\s*(?:rupiya|rupiyanu|rupaye|rupees|rs|inr|રૂપિયા|રૂ\.?|रुपये|रुपए|रु\.?)",
+            cleaned,
+            re.IGNORECASE,
+        )
         if pattern_curr:
             try:
                 val = Decimal(pattern_curr.group(1))
@@ -329,7 +342,11 @@ class VoiceParserService:
             except Exception:
                 pass
 
-        pattern_curr_pre = re.search(r"(?:₹|rs\.?|rupiya|rupaye|rupees)\s*(\d+(?:\.\d{1,2})?)", cleaned, re.IGNORECASE)
+        pattern_curr_pre = re.search(
+            r"(?:₹|rs\.?|rupiya|rupaye|rupees|રૂપિયા|रुपये|रुपए)\s*(\d+(?:\.\d{1,2})?)",
+            cleaned,
+            re.IGNORECASE,
+        )
         if pattern_curr_pre:
             try:
                 val = Decimal(pattern_curr_pre.group(1))
@@ -398,20 +415,16 @@ class VoiceParserService:
         seg_lower = segment.lower()
 
         # Determine transaction type (INCOME vs EXPENSE)
-        is_income = False
-        for inc_kw in INCOME_ACTION_KEYWORDS:
-            if re.search(r"\b" + re.escape(inc_kw) + r"\b", seg_lower):
-                is_income = True
-                break
+        is_income = any(_kw_matches(inc_kw, seg_lower) for inc_kw in INCOME_ACTION_KEYWORDS)
 
-        # Check matched category mappings
+        # Check matched category mappings (Unicode-safe for Gujarati & Hindi!)
         matched_cat: str | None = None
         matched_title: str | None = None
         matched_type: str | None = None
 
         for mapping in CATEGORY_MAPPINGS:
             for kw in mapping["keywords"]:
-                if re.search(r"\b" + re.escape(kw) + r"\b", seg_lower):
+                if _kw_matches(kw, seg_lower):
                     matched_cat = mapping["category"]
                     matched_title = mapping["title"]
                     matched_type = mapping["type"]
@@ -419,12 +432,23 @@ class VoiceParserService:
             if matched_cat:
                 break
 
+        # Detect known merchant name & category (e.g. "Add 500 rupees Zepto expense", "Rapido 120")
+        merchant_name, merchant_cat = detect_merchant_and_category("", segment)
+        if merchant_name and merchant_cat != "Others":
+            matched_cat = merchant_cat
+            matched_title = merchant_name
+            matched_type = matched_type or ("INCOME" if is_income else "EXPENSE")
+
         tx_type = matched_type if matched_type else ("INCOME" if is_income else "EXPENSE")
-        
+
         if not matched_cat:
             matched_cat = "Other Income" if tx_type == "INCOME" else "Other"
-            # Clean segment to extract reasonable title
-            clean_title = re.sub(r"\b(\d+|rupiya|rupiyanu|rupaye|rupees|rs|aaje|kal|spent|paid|kharchya|aapya)\b", "", seg_lower, flags=re.IGNORECASE)
+            clean_title = re.sub(
+                r"\b(\d+|rupiya|rupiyanu|rupaye|rupees|rs|aaje|kal|spent|paid|add|expense|income|kharchya|aapya)\b",
+                "",
+                seg_lower,
+                flags=re.IGNORECASE,
+            )
             clean_title = clean_title.strip().capitalize()
             matched_title = clean_title if len(clean_title) >= 3 else ("Voice Income" if tx_type == "INCOME" else "Voice Expense")
 
@@ -437,9 +461,10 @@ class VoiceParserService:
             "title": matched_title,
             "amount": float(amount) if amount else None,
             "category_name": matched_cat,
+            "merchant_name": merchant_name,
             "transaction_type": tx_type,
             "transaction_date": tx_date.isoformat(),
-            "payment_mode": "Cash",
+            "payment_mode": "UPI" if re.search(r"\b(upi|gpay|phonepe|paytm|zepto|blinkit|swiggy|zomato|uber|rapido|ola)\b", seg_lower) else "Cash",
             "notes": f"Voice entry: '{segment.strip()}'",
             "confidence": confidence,
             "requires_attention": amount is None or amount <= 0,

@@ -10,6 +10,13 @@ import {
 import { StatusBar } from "expo-status-bar";
 import { AuthProvider, useAuth } from "@/lib/auth-context";
 import { ThemeProvider, useTheme } from "@/lib/theme-context";
+import {
+  addNotificationResponseListener,
+  addPushTokenRefreshListener,
+  registerForPushNotificationsAsync,
+  scheduleLocalDailyReminder,
+} from "@/lib/notifications";
+import { checkAndDownloadUpdateSafely } from "@/lib/updates";
 import { COLORS } from "@/lib/format";
 
 const { ShareIntentModule } = NativeModules;
@@ -20,6 +27,31 @@ function RootNavigator() {
   const segments = useSegments();
   const router = useRouter();
   const pendingShareUri = useRef<string | null>(null);
+
+  // Silent background EAS OTA update check on app launch (applies safely on next restart)
+  useEffect(() => {
+    checkAndDownloadUpdateSafely().catch(() => {});
+  }, []);
+
+  // Register Expo push token, refresh listener, and notification tap deep links
+  useEffect(() => {
+    if (!user) return;
+    registerForPushNotificationsAsync().catch(() => {});
+    scheduleLocalDailyReminder(true).catch(() => {});
+
+    const refreshSub = addPushTokenRefreshListener();
+    const tapSub = addNotificationResponseListener((actionUrl) => {
+      try {
+        router.push(actionUrl as any);
+      } catch {
+        // ignore unknown route
+      }
+    });
+    return () => {
+      refreshSub.remove();
+      tapSub.remove();
+    };
+  }, [user, router]);
 
   useEffect(() => {
     if (Platform.OS !== "android" || !ShareIntentModule) return;

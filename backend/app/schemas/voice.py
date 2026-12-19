@@ -14,6 +14,7 @@ class CandidateTransaction(BaseModel):
     title: str = Field(..., min_length=1, max_length=160)
     amount: Decimal | None = None
     category_name: str = Field(..., min_length=1, max_length=80)
+    merchant_name: str | None = None
     transaction_type: Literal["INCOME", "EXPENSE"] = "EXPENSE"
     transaction_date: date
     payment_mode: str = "Cash"

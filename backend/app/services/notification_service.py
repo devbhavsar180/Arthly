@@ -1,11 +1,16 @@
 import calendar
+import logging
+import re
+import time
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Any
 
+import httpx
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.core.database import SessionLocal
 from app.models.category import Category
 from app.models.finance_plus import (
     Budget,
@@ -16,6 +21,32 @@ from app.models.finance_plus import (
 )
 from app.models.transaction import Transaction
 
+logger = logging.getLogger("arthly.notifications")
+
+EXPO_PUSH_SEND_URL = "https://exp.host/--/api/v2/push/send"
+EXPO_PUSH_RECEIPTS_URL = "https://exp.host/--/api/v2/push/getReceipts"
+_EXPO_TOKEN_RE = re.compile(r"^(?:ExponentPushToken|ExpoPushToken)\[[A-Za-z0-9_\-]+\]$")
+
+# Map notification types to Android channels & preference flags
+_CHANNEL_BY_TYPE: dict[str, str] = {
+    "EXPENSE_ADDED": "arthly_transactions",
+    "INCOME_ADDED": "arthly_transactions",
+    "BUDGET_WARNING": "arthly_alerts",
+    "BUDGET_EXCEEDED": "arthly_alerts",
+    "UNUSUAL_SPENDING": "arthly_alerts",
+    "BILL_REMINDER": "arthly_reminders",
+    "RECURRING_REMINDER": "arthly_reminders",
+    "GOAL_REMINDER": "arthly_reminders",
+    "GOAL_PROGRESS": "arthly_alerts",
+    "GOAL_COMPLETED": "arthly_alerts",
+    "GOAL_CONTRIBUTION": "arthly_transactions",
+    "MONTHLY_SUMMARY": "arthly_reminders",
+}
+
+
+def is_valid_expo_push_token(token: str | None) -> bool:
+    return bool(token and _EXPO_TOKEN_RE.match(token.strip()))
+
 
 def get_or_create_preferences(db: Session, user_id: str) -> NotificationPreference:
     prefs = db.query(NotificationPreference).filter(NotificationPreference.user_id == user_id).first()
@@ -24,6 +55,194 @@ def get_or_create_preferences(db: Session, user_id: str) -> NotificationPreferen
         db.add(prefs)
         db.flush()
     return prefs
+
+
+def _send_expo_push_with_retry(
+    token: str,
+    title: str,
+    body: str,
+    data: dict[str, Any],
+    channel_id: str,
+    max_attempts: int = 3,
+) -> dict[str, Any]:
+    """Send a push notification via Expo Push API with exponential backoff retry.
+
+    Returns dict with keys: status ('SENT'|'FAILED'|'INVALID_TOKEN'), ticket_id, error, attempts.
+    """
+    payload = {
+        "to": token,
+        "title": title[:160],
+        "body": body[:500],
+        "sound": "default",
+        "priority": "high",
+        "channelId": channel_id,
+        "data": data,
+    }
+    last_error = None
+    for attempt in range(1, max_attempts + 1):
+        try:
+            with httpx.Client(timeout=8.0) as client:
+                resp = client.post(
+                    EXPO_PUSH_SEND_URL,
+                    json=payload,
+                    headers={"Accept": "application/json", "Content-Type": "application/json"},
+                )
+            if resp.status_code == 200:
+                body_json = resp.json()
+                ticket = body_json.get("data") or {}
+                if isinstance(ticket, list) and ticket:
+                    ticket = ticket[0]
+                if ticket.get("status") == "ok":
+                    return {
+                        "status": "SENT",
+                        "ticket_id": ticket.get("id"),
+                        "error": None,
+                        "attempts": attempt,
+                    }
+                details = ticket.get("details") or {}
+                err_code = details.get("error") or ticket.get("message") or "Expo push error"
+                if err_code in ("DeviceNotRegistered", "InvalidCredentials"):
+                    return {
+                        "status": "INVALID_TOKEN",
+                        "ticket_id": None,
+                        "error": str(err_code)[:240],
+                        "attempts": attempt,
+                    }
+                last_error = str(err_code)[:240]
+            elif resp.status_code in (429, 500, 502, 503, 504):
+                last_error = f"HTTP {resp.status_code}"
+            else:
+                return {
+                    "status": "FAILED",
+                    "ticket_id": None,
+                    "error": f"HTTP {resp.status_code}",
+                    "attempts": attempt,
+                }
+        except Exception as exc:
+            last_error = type(exc).__name__
+
+        if attempt < max_attempts:
+            time.sleep(0.35 * (2 ** (attempt - 1)))
+
+    return {"status": "FAILED", "ticket_id": None, "error": last_error, "attempts": max_attempts}
+
+
+def deliver_push_for_notification_ids(notification_ids: list[str]) -> None:
+    """Background task worker: delivers pending Expo push notifications safely with retries."""
+    if not notification_ids:
+        return
+    db = SessionLocal()
+    try:
+        rows = db.query(Notification).filter(Notification.id.in_(notification_ids)).all()
+        if not rows:
+            return
+        user_ids = {r.user_id for r in rows}
+        prefs_map = {
+            p.user_id: p
+            for p in db.query(NotificationPreference)
+            .filter(NotificationPreference.user_id.in_(user_ids))
+            .all()
+        }
+        now = datetime.now(timezone.utc)
+        for notif in rows:
+            if notif.delivery_status in ("SENT", "RECEIPT_OK", "SKIPPED"):
+                continue
+            prefs = prefs_map.get(notif.user_id)
+            if not prefs or not prefs.push_enabled or not prefs.expo_push_token:
+                notif.delivery_status = "SKIPPED"
+                continue
+            token = prefs.expo_push_token.strip()
+            if not is_valid_expo_push_token(token):
+                notif.delivery_status = "INVALID_TOKEN"
+                notif.delivery_error = "Invalid Expo push token format"
+                prefs.expo_push_token = None
+                continue
+
+            channel_id = _CHANNEL_BY_TYPE.get(notif.notification_type, "arthly_alerts")
+            res = _send_expo_push_with_retry(
+                token=token,
+                title=notif.title,
+                body=notif.message,
+                data={
+                    "notification_id": notif.id,
+                    "notification_type": notif.notification_type,
+                    "action_url": notif.action_url or "/notifications",
+                },
+                channel_id=channel_id,
+            )
+            notif.delivery_status = res["status"]
+            notif.delivery_attempts = int(notif.delivery_attempts or 0) + int(res["attempts"] or 1)
+            notif.delivery_error = res["error"]
+            notif.expo_ticket_id = res["ticket_id"]
+            if res["status"] == "SENT":
+                notif.delivered_at = now
+            elif res["status"] == "INVALID_TOKEN":
+                prefs.expo_push_token = None
+                logger.info("Cleared unregistered push token for user_id=%s", notif.user_id)
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        logger.warning("Push delivery worker error: %s", type(exc).__name__)
+    finally:
+        db.close()
+
+
+def sync_expo_push_receipts(db: Session, user_id: str) -> dict[str, int]:
+    """Query Expo Push Receipts API for sent notifications to confirm real device delivery."""
+    sent = (
+        db.query(Notification)
+        .filter(
+            Notification.user_id == user_id,
+            Notification.delivery_status == "SENT",
+            Notification.expo_ticket_id.isnot(None),
+        )
+        .order_by(Notification.created_at.desc())
+        .limit(50)
+        .all()
+    )
+    if not sent:
+        return {"checked": 0, "confirmed": 0, "failed": 0, "invalid_tokens": 0}
+
+    ticket_ids = [n.expo_ticket_id for n in sent if n.expo_ticket_id]
+    try:
+        with httpx.Client(timeout=10.0) as client:
+            resp = client.post(
+                EXPO_PUSH_RECEIPTS_URL,
+                json={"ids": ticket_ids},
+                headers={"Accept": "application/json", "Content-Type": "application/json"},
+            )
+        if resp.status_code != 200:
+            return {"checked": len(ticket_ids), "confirmed": 0, "failed": 0, "invalid_tokens": 0}
+        receipts = (resp.json() or {}).get("data") or {}
+    except Exception:
+        return {"checked": len(ticket_ids), "confirmed": 0, "failed": 0, "invalid_tokens": 0}
+
+    confirmed = 0
+    failed = 0
+    invalid = 0
+    prefs = get_or_create_preferences(db, user_id)
+
+    for n in sent:
+        rec = receipts.get(n.expo_ticket_id or "")
+        if not rec:
+            continue
+        if rec.get("status") == "ok":
+            n.delivery_status = "RECEIPT_OK"
+            n.delivery_error = None
+            confirmed += 1
+        else:
+            err = (rec.get("details") or {}).get("error") or rec.get("message") or "Delivery failed"
+            if err in ("DeviceNotRegistered", "InvalidCredentials"):
+                n.delivery_status = "INVALID_TOKEN"
+                prefs.expo_push_token = None
+                invalid += 1
+            else:
+                n.delivery_status = "FAILED"
+                failed += 1
+            n.delivery_error = str(err)[:240]
+
+    db.commit()
+    return {"checked": len(ticket_ids), "confirmed": confirmed, "failed": failed, "invalid_tokens": invalid}
 
 
 def create_notification(
@@ -42,9 +261,13 @@ def create_notification(
 
     if notification_type in ("BUDGET_WARNING", "BUDGET_EXCEEDED") and not prefs.budget_alerts_enabled:
         return None
-    if notification_type in ("GOAL_PROGRESS", "GOAL_COMPLETED") and not prefs.goal_alerts_enabled:
+    if notification_type in ("GOAL_PROGRESS", "GOAL_COMPLETED", "GOAL_CONTRIBUTION") and not prefs.goal_alerts_enabled:
         return None
     if notification_type == "GOAL_REMINDER" and not prefs.reminders_enabled:
+        return None
+    if notification_type in ("BILL_REMINDER", "RECURRING_REMINDER") and not getattr(prefs, "bill_reminders_enabled", True):
+        return None
+    if notification_type in ("EXPENSE_ADDED", "INCOME_ADDED") and not getattr(prefs, "transaction_alerts_enabled", True):
         return None
     if notification_type == "UNUSUAL_SPENDING" and not prefs.unusual_spending_enabled:
         return None
@@ -53,13 +276,14 @@ def create_notification(
 
     if dedup_key:
         existing = (
-            db.query(Notification)
+            db.query(Notification.id)
             .filter(Notification.user_id == user_id, Notification.dedup_key == dedup_key)
             .first()
         )
         if existing:
             return None
 
+    initial_status = "PENDING" if (prefs.push_enabled and prefs.expo_push_token) else "SKIPPED"
     notif = Notification(
         user_id=user_id,
         title=title[:160],
@@ -70,10 +294,41 @@ def create_notification(
         action_url=action_url,
         dedup_key=dedup_key,
         metadata_json=metadata,
+        delivery_status=initial_status,
+        delivery_attempts=0,
     )
     db.add(notif)
     db.flush()
     return notif
+
+
+def notify_transaction_added(db: Session, tx: Transaction, currency_symbol: str = "₹") -> Notification | None:
+    """Create immediate confirmation notification when an expense or income is recorded."""
+    amt_str = f"{currency_symbol}{float(tx.amount):,.2f}"
+    cat_name = tx.category.name if tx.category else "General"
+    if tx.transaction_type == "INCOME":
+        return create_notification(
+            db=db,
+            user_id=tx.user_id,
+            title=f"Income Added: {amt_str}",
+            message=f"'{tx.title}' ({amt_str}) was added under {cat_name}.",
+            notification_type="INCOME_ADDED",
+            severity="success",
+            action_url="/transactions",
+            dedup_key=f"tx_added:{tx.id}",
+            metadata={"transaction_id": tx.id, "type": "INCOME"},
+        )
+    return create_notification(
+        db=db,
+        user_id=tx.user_id,
+        title=f"Expense Added: {amt_str}",
+        message=f"'{tx.title}' ({amt_str}) was recorded under {cat_name}.",
+        notification_type="EXPENSE_ADDED",
+        severity="info",
+        action_url="/transactions",
+        dedup_key=f"tx_added:{tx.id}",
+        metadata={"transaction_id": tx.id, "type": "EXPENSE"},
+    )
 
 
 def evaluate_budgets_for_user(
@@ -82,9 +337,7 @@ def evaluate_budgets_for_user(
     month: int,
     year: int,
 ) -> list[Notification]:
-    """Evaluate all category and overall monthly budgets for a period and emit deduplicated threshold alerts.
-    Thresholds: 80%, 90%, 100%, and 101 (>100% Exceeded). Never repeats for the same threshold in the month.
-    """
+    """Evaluate budgets using SQL GROUP BY aggregation and emit deduplicated threshold alerts."""
     budgets = (
         db.query(Budget)
         .filter(Budget.user_id == user_id, Budget.month == month, Budget.year == year)
@@ -97,25 +350,24 @@ def evaluate_budgets_for_user(
     start_d = date(year, month, 1)
     end_d = date(year, month, last_day)
 
-    expenses = (
-        db.query(Transaction)
+    # SQL GROUP BY instead of loading all monthly transactions into RAM
+    agg_rows = (
+        db.query(Transaction.category_id, func.coalesce(func.sum(Transaction.amount), 0))
         .filter(
             Transaction.user_id == user_id,
             Transaction.transaction_type == "EXPENSE",
             Transaction.transaction_date >= start_d,
             Transaction.transaction_date <= end_d,
         )
+        .group_by(Transaction.category_id)
         .all()
     )
-
-    total_spent = sum((Decimal(str(t.amount)) for t in expenses), Decimal("0.00"))
-    spent_by_cat: dict[str, Decimal] = {}
-    for t in expenses:
-        spent_by_cat[t.category_id] = spent_by_cat.get(t.category_id, Decimal("0.00")) + Decimal(str(t.amount))
+    spent_by_cat: dict[str, Decimal] = {cid: Decimal(str(tot)) for cid, tot in agg_rows}
+    total_spent = sum(spent_by_cat.values(), Decimal("0.00"))
 
     cat_names = {
         c.id: c.name
-        for c in db.query(Category).filter(Category.user_id == user_id).all()
+        for c in db.query(Category.id, Category.name).filter(Category.user_id == user_id).all()
     }
 
     created_alerts: list[Notification] = []
@@ -132,7 +384,7 @@ def evaluate_budgets_for_user(
 
         existing_logs = {
             log.threshold_percent
-            for log in db.query(BudgetAlertLog)
+            for log in db.query(BudgetAlertLog.threshold_percent)
             .filter(
                 BudgetAlertLog.budget_id == b.id,
                 BudgetAlertLog.month == month,
@@ -155,7 +407,6 @@ def evaluate_budgets_for_user(
         if not new_thresholds:
             continue
 
-        # Record all newly crossed thresholds so lower levels do not re-trigger later
         for th in new_thresholds:
             db.add(
                 BudgetAlertLog(
@@ -309,16 +560,16 @@ def evaluate_goal_milestones(db: Session, goal: SavingsGoal) -> list[Notificatio
 
 
 def check_smart_reminders(db: Session, user_id: str) -> list[Notification]:
-    """Generate deduplicated behind-schedule goal reminders and monthly financial summary notices."""
+    """Generate deduplicated goal reminders, recurring/upcoming bill reminders, and monthly summaries."""
     today = date.today()
     created: list[Notification] = []
 
+    # 1. Active savings goal reminders
     active_goals = (
         db.query(SavingsGoal)
         .filter(SavingsGoal.user_id == user_id, SavingsGoal.status == "ACTIVE")
         .all()
     )
-
     for g in active_goals:
         start_d = g.created_at.date() if g.created_at else today
         total_days = max(1, (g.target_date - start_d).days)
@@ -365,22 +616,78 @@ def check_smart_reminders(db: Session, user_id: str) -> list[Notification]:
                 if n:
                     created.append(n)
 
-    # Monthly summary reminder at month start (for previous month)
+    # 2. Recurring expense & upcoming bill reminders (from previous month recurring categories)
     prev_month = 12 if today.month == 1 else today.month - 1
     prev_year = today.year - 1 if today.month == 1 else today.year
     last_day_prev = calendar.monthrange(prev_year, prev_month)[1]
-    prev_txs = (
-        db.query(Transaction)
+    prev_start = date(prev_year, prev_month, 1)
+    prev_end = date(prev_year, prev_month, last_day_prev)
+    curr_start = date(today.year, today.month, 1)
+    curr_end = date(today.year, today.month, calendar.monthrange(today.year, today.month)[1])
+
+    recurring_names = {"rent", "electricity", "internet", "mobile recharge", "bills"}
+    prev_bill_rows = (
+        db.query(Category.id, Category.name, func.sum(Transaction.amount))
+        .join(Category, Category.id == Transaction.category_id)
         .filter(
             Transaction.user_id == user_id,
-            Transaction.transaction_date >= date(prev_year, prev_month, 1),
-            Transaction.transaction_date <= date(prev_year, prev_month, last_day_prev),
+            Transaction.transaction_type == "EXPENSE",
+            Transaction.transaction_date >= prev_start,
+            Transaction.transaction_date <= prev_end,
+            func.lower(Category.name).in_(recurring_names),
         )
+        .group_by(Category.id, Category.name)
         .all()
     )
-    if prev_txs:
-        prev_inc = sum((float(t.amount) for t in prev_txs if t.transaction_type == "INCOME"), 0.0)
-        prev_exp = sum((float(t.amount) for t in prev_txs if t.transaction_type == "EXPENSE"), 0.0)
+    if prev_bill_rows:
+        curr_cat_ids = {
+            row[0]
+            for row in db.query(Transaction.category_id)
+            .filter(
+                Transaction.user_id == user_id,
+                Transaction.transaction_type == "EXPENSE",
+                Transaction.transaction_date >= curr_start,
+                Transaction.transaction_date <= curr_end,
+            )
+            .distinct()
+            .all()
+        }
+        for cid, cname, prev_amt in prev_bill_rows:
+            if cid not in curr_cat_ids:
+                n = create_notification(
+                    db=db,
+                    user_id=user_id,
+                    title=f"Upcoming Bill Reminder: {cname}",
+                    message=(
+                        f"You paid ₹{float(prev_amt):,.0f} for {cname} last month, and it hasn't been logged "
+                        f"in {calendar.month_name[today.month]} yet."
+                    ),
+                    notification_type="BILL_REMINDER",
+                    severity="warning",
+                    action_url="/add-expense",
+                    dedup_key=f"bill_reminder:{cid}:{today.year}-{today.month:02d}",
+                )
+                if n:
+                    created.append(n)
+
+    # 3. Monthly summary reminder (SQL aggregate — no full row loading!)
+    prev_totals = (
+        db.query(
+            Transaction.transaction_type,
+            func.coalesce(func.sum(Transaction.amount), 0),
+            func.count(Transaction.id),
+        )
+        .filter(
+            Transaction.user_id == user_id,
+            Transaction.transaction_date >= prev_start,
+            Transaction.transaction_date <= prev_end,
+        )
+        .group_by(Transaction.transaction_type)
+        .all()
+    )
+    if prev_totals:
+        prev_inc = sum(float(tot) for ttype, tot, _ in prev_totals if ttype == "INCOME")
+        prev_exp = sum(float(tot) for ttype, tot, _ in prev_totals if ttype == "EXPENSE")
         prev_sav = prev_inc - prev_exp
         n = create_notification(
             db=db,

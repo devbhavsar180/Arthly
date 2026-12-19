@@ -258,6 +258,11 @@ export default function NotificationsPage() {
                           <p className="text-xs text-slate-600 leading-relaxed">{n.message}</p>
                           <div className="flex items-center gap-3 pt-1 text-[11px] text-slate-400">
                             <span>{new Date(n.created_at).toLocaleString()}</span>
+                            {n.delivery_status && n.delivery_status !== "SKIPPED" && (
+                              <span className="uppercase font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 text-[9px]">
+                                {n.delivery_status}
+                              </span>
+                            )}
                             {n.action_url && (
                               <Link
                                 href={n.action_url}
@@ -307,6 +312,8 @@ export default function NotificationsPage() {
               <div className="space-y-3">
                 {(
                   [
+                    ["transaction_alerts_enabled", "Expense & Income Added Alerts"],
+                    ["bill_reminders_enabled", "Recurring & Upcoming Bill Reminders"],
                     ["budget_alerts_enabled", "Budget Threshold Warnings"],
                     ["goal_alerts_enabled", "Savings Goal Milestones"],
                     ["unusual_spending_enabled", "Unusual Spending Spikes"],
@@ -314,6 +321,7 @@ export default function NotificationsPage() {
                     ["reminders_enabled", "Goal Pacing Reminders"],
                     ["push_enabled", "Mobile Push Alerts"],
                     ["web_push_enabled", "Web Browser Notifications"],
+                    ["tts_auto_speak", "Auto-Speak Arthly AI Answers"],
                   ] as [keyof NotificationPreferences, string][]
                 ).map(([key, label]) => (
                   <label

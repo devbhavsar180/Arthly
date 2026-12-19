@@ -1,0 +1,75 @@
+name: Backend CI & Health Check
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "backend/**"
+      - "render.yaml"
+      - ".github/workflows/backend-ci.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "backend/**"
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: Test Backend & Migrations
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Verify single Alembic head
+        run: |
+          HEADS=$(alembic heads)
+          echo "$HEADS"
+          COUNT=$(echo "$HEADS" | wc -l)
+          if [ "$COUNT" -ne 1 ]; then
+            echo "ERROR: Expected exactly 1 Alembic head, found $COUNT"
+            exit 1
+          fi
+
+      - name: Run pytest suite
+        env:
+          APP_ENV: test
+          DATABASE_URL: sqlite:///:memory:
+        run: pytest -v
+
+  verify-live-deploy:
+    name: Verify Render Live Health
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Poll Render /health after auto-deploy
+        env:
+          HEALTH_URL: ${{ vars.RENDER_HEALTH_URL || 'https://arthly-vqnn.onrender.com/health' }}
+        run: |
+          echo "Waiting 30s for Render auto-deploy to start..."
+          sleep 30
+          for i in $(seq 1 12); do
+            STATUS=$(curl -s -o /dev/null -w "%{http_code}" --max-time 15 "$HEALTH_URL" || true)
+            echo "Attempt $i: HTTP $STATUS"
+            if [ "$STATUS" = "200" ]; then
+              echo "Render backend is healthy!"
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "ERROR: Render health check did not return 200."
+          exit 1

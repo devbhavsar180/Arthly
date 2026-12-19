@@ -32,13 +32,22 @@
       },
       "permissions": [
         "INTERNET",
-        "ACCESS_NETWORK_STATE"
+        "ACCESS_NETWORK_STATE",
+        "POST_NOTIFICATIONS",
+        "RECEIVE_BOOT_COMPLETED",
+        "VIBRATE"
       ],
-      "runtimeVersion": "1.0.0"
+      "runtimeVersion": "1.6.0"
     },
     "plugins": [
       "expo-router",
       "expo-secure-store",
+      [
+        "expo-notifications",
+        {
+          "color": "#2563EB"
+        }
+      ],
       [
         "expo-splash-screen",
         {
@@ -64,6 +73,9 @@
     },
     "owner": "devbhavsar180",
     "updates": {
+      "enabled": true,
+      "checkAutomatically": "ON_LOAD",
+      "fallbackToCacheTimeout": 0,
       "url": "https://u.expo.dev/de390afc-5b8c-4190-9f01-9b453220dbdf"
     }
   }

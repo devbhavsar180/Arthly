@@ -57,8 +57,9 @@ let cachedApiBase: string | null = null;
 export async function getApiBaseUrl(): Promise<string> {
   if (cachedApiBase) return cachedApiBase;
   const stored = await SecureStore.getItemAsync(API_URL_KEY);
-  cachedApiBase = stored ? stored.replace(/\/$/, "") : DEFAULT_API_BASE;
-  return cachedApiBase;
+  const resolved = stored ? stored.replace(/\/$/, "") : DEFAULT_API_BASE;
+  cachedApiBase = resolved;
+  return resolved;
 }
 
 export async function setApiBaseUrl(url: string): Promise<string> {
@@ -66,7 +67,7 @@ export async function setApiBaseUrl(url: string): Promise<string> {
   if (!cleaned) {
     await SecureStore.deleteItemAsync(API_URL_KEY);
     cachedApiBase = DEFAULT_API_BASE;
-    return cachedApiBase;
+    return DEFAULT_API_BASE;
   }
   const normalized = cleaned.endsWith("/api/v1") ? cleaned : `${cleaned}/api/v1`;
   await SecureStore.setItemAsync(API_URL_KEY, normalized);
@@ -489,6 +490,15 @@ export const mobileApi = {
   checkSmartReminders: () =>
     request<{ new_reminders_count: number; notifications: AppNotification[] }>(
       "/notifications/check-reminders",
+      { method: "POST" }
+    ),
+  sendTestNotification: () =>
+    request<{ message: string; notification: AppNotification | null }>("/notifications/test", {
+      method: "POST",
+    }),
+  syncNotificationReceipts: () =>
+    request<{ checked: number; confirmed: number; failed: number; invalid_tokens: number }>(
+      "/notifications/sync-receipts",
       { method: "POST" }
     ),
 

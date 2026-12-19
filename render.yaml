@@ -1,0 +1,20 @@
+# Render Blueprint for Arthly FastAPI Backend (auto-deploys from GitHub main)
+# Note: Never store real secrets here. Existing env vars & Neon DB data stay safely in Render dashboard.
+services:
+  - type: web
+    name: arthly-backend
+    runtime: docker
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    branch: main
+    autoDeploy: true
+    healthCheckPath: /health
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET_KEY
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false

@@ -3,10 +3,11 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { CheckCircle2, Plus, ArrowDownRight, Shield } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
+import { InlineVoiceBar } from "@/components/voice/InlineVoiceBar";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { formatCurrency, formatDisplayDate, getTodayIso, PAYMENT_MODES } from "@/lib/format";
-import { Category, PaymentMode, Transaction } from "@/types";
+import { CandidateTransaction, Category, PaymentMode, Transaction } from "@/types";
 
 export default function AddExpensePage() {
   const { currencySymbol, currencyCode } = useAuth();
@@ -85,6 +86,61 @@ export default function AddExpensePage() {
     }
   };
 
+  const handleVoiceParsed = async (cand: CandidateTransaction, directSave: boolean) => {
+    setError("");
+    setSuccessMsg("");
+    const nextTitle = cand.merchant_name || cand.title || "";
+    const nextAmt = cand.amount != null ? String(cand.amount) : "";
+    const nextDate = cand.transaction_date || getTodayIso();
+    const nextMode = (PAYMENT_MODES.includes(cand.payment_mode as PaymentMode)
+      ? cand.payment_mode
+      : "UPI") as PaymentMode;
+    const matchedCat =
+      categories.find((c) => c.name.toLowerCase() === cand.category_name.toLowerCase()) ||
+      categories.find((c) => c.name.toLowerCase() === "other") ||
+      categories[0];
+
+    setTitle(nextTitle);
+    setAmount(nextAmt);
+    setTxDate(nextDate);
+    setPaymentMode(nextMode);
+    if (matchedCat) setCategoryId(matchedCat.id);
+    if (cand.notes) setNotes(cand.notes);
+
+    if (
+      directSave &&
+      nextTitle &&
+      cand.amount != null &&
+      cand.amount > 0 &&
+      matchedCat &&
+      !cand.requires_attention
+    ) {
+      setSubmitting(true);
+      try {
+        await api.createTransaction({
+          transaction_type: "EXPENSE",
+          title: nextTitle,
+          amount: Number(cand.amount),
+          category_id: matchedCat.id,
+          payment_mode: nextMode,
+          transaction_date: nextDate,
+          notes: cand.notes || null,
+        });
+        setTitle("");
+        setAmount("");
+        setNotes("");
+        setSuccessMsg(`Voice expense saved: ${nextTitle} (${fmt(Number(cand.amount))}).`);
+        await loadData();
+      } catch (err) {
+        setError(err instanceof ApiError ? err.message : "Could not auto-save voice expense.");
+      } finally {
+        setSubmitting(false);
+      }
+    } else {
+      setSuccessMsg("Voice details filled below — please review and confirm before saving.");
+    }
+  };
+
   const handleAddCategory = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newCatName.trim()) return;
@@ -127,6 +183,8 @@ export default function AddExpensePage() {
                 {error}
               </div>
             )}
+
+            <InlineVoiceBar expectedType="EXPENSE" onParsed={handleVoiceParsed} />
 
             <form onSubmit={handleSubmit} className="space-y-5">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

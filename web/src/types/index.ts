@@ -153,6 +153,7 @@ export interface CandidateTransaction {
   title: string;
   amount: number | null;
   category_name: string;
+  merchant_name?: string | null;
   transaction_type: TransactionType;
   transaction_date: string;
   payment_mode: PaymentMode;
@@ -398,6 +399,10 @@ export interface AppNotification {
   is_read: boolean;
   action_url?: string | null;
   metadata_json?: Record<string, any> | null;
+  delivery_status?: string;
+  delivery_attempts?: number;
+  delivery_error?: string | null;
+  delivered_at?: string | null;
   created_at: string;
 }
 
@@ -413,8 +418,12 @@ export interface NotificationPreferences {
   unusual_spending_enabled: boolean;
   monthly_summary_enabled: boolean;
   reminders_enabled: boolean;
+  transaction_alerts_enabled?: boolean;
+  bill_reminders_enabled?: boolean;
   push_enabled: boolean;
   web_push_enabled: boolean;
+  tts_auto_speak?: boolean;
+  tts_language?: string;
   expo_push_token?: string | null;
 }
 

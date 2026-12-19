@@ -2,7 +2,7 @@ import calendar
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.database import get_db
@@ -20,7 +20,11 @@ from app.schemas.arthly_plus import (
     SavingsGoalUpdate,
     SavingsPeriodCard,
 )
-from app.services.notification_service import evaluate_goal_milestones
+from app.services.notification_service import (
+    create_notification,
+    deliver_push_for_notification_ids,
+    evaluate_goal_milestones,
+)
 
 router = APIRouter(prefix="/savings", tags=["Savings & Goals"])
 
@@ -331,6 +335,7 @@ def update_savings_goal(
 def contribute_to_goal(
     goal_id: str,
     payload: SavingsGoalContributeRequest,
+    background_tasks: BackgroundTasks,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -343,18 +348,37 @@ def contribute_to_goal(
     if not goal:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Savings goal not found.")
 
-    db.add(
-        SavingsGoalContribution(
-            goal_id=goal.id,
-            user_id=current_user.id,
-            amount=payload.amount,
-            contribution_date=payload.contribution_date,
-            notes=payload.notes,
-        )
+    contrib = SavingsGoalContribution(
+        goal_id=goal.id,
+        user_id=current_user.id,
+        amount=payload.amount,
+        contribution_date=payload.contribution_date,
+        notes=payload.notes,
     )
+    db.add(contrib)
+    db.flush()
     goal.current_amount = Decimal(str(goal.current_amount)) + Decimal(str(payload.amount))
-    evaluate_goal_milestones(db, goal)
+
+    notif_ids: list[str] = []
+    milestone_notifs = evaluate_goal_milestones(db, goal)
+    notif_ids.extend(n.id for n in milestone_notifs)
+    if not milestone_notifs:
+        c_notif = create_notification(
+            db=db,
+            user_id=current_user.id,
+            title=f"Savings Added: {goal.name}",
+            message=f"Added ₹{float(payload.amount):,.2f} toward '{goal.name}'. Total saved: ₹{float(goal.current_amount):,.2f}.",
+            notification_type="GOAL_CONTRIBUTION",
+            severity="success",
+            action_url="/savings",
+            dedup_key=f"goal_contrib:{contrib.id}",
+        )
+        if c_notif:
+            notif_ids.append(c_notif.id)
+
     db.commit()
+    if notif_ids:
+        background_tasks.add_task(deliver_push_for_notification_ids, notif_ids)
 
     goal = (
         db.query(SavingsGoal)

@@ -359,3 +359,121 @@ def test_ai_sql_accuracy_monthly_category_merchant_and_comparison(client: TestCl
     # 8. Unsupported question clearly states limitation
     r_unsup = client.post(f"/api/v1/ai/conversations/{cid}/messages", headers=headers, json={"content": "What is the weather in Ahmedabad today?"}).json()
     assert r_unsup["assistant_message"]["intent"] == "unsupported"
+
+
+def test_voice_entry_multilingual_examples_and_merchant_detection(client: TestClient):
+    _, headers = _register_user(client)
+
+    cases = [
+        ("I spent 250 rupees on groceries.", "en", 250.0, "Groceries", "EXPENSE", None),
+        ("Today I spent 100 rupees on petrol.", "en", 100.0, "Travel", "EXPENSE", None),
+        ("Add 500 rupees Zepto expense.", "en", 500.0, "Groceries", "EXPENSE", "Zepto"),
+        ("I received 5000 rupees salary.", "en", 5000.0, "Monthly Salary", "INCOME", None),
+        ("મેં આજે 250 રૂપિયા શાકભાજી માટે ખર્ચ્યા.", "auto", 250.0, "Groceries", "EXPENSE", None),
+        ("આજે 500 રૂપિયા પેટ્રોલમાં ખર્ચ્યા.", "auto", 500.0, "Travel", "EXPENSE", None),
+    ]
+    for text, lang, exp_amt, exp_cat, exp_type, exp_merchant in cases:
+        res = client.post(
+            "/api/v1/voice/parse",
+            headers=headers,
+            json={"text": text, "language": lang},
+        )
+        assert res.status_code == 200, f"{text}: {res.text}"
+        txs = res.json()["transactions"]
+        assert len(txs) >= 1, text
+        tx = txs[0]
+        assert float(tx["amount"]) == exp_amt, f"{text}: got {tx}"
+        assert tx["category_name"] == exp_cat, f"{text}: got {tx}"
+        assert tx["transaction_type"] == exp_type, f"{text}: got {tx}"
+        if exp_merchant:
+            assert tx["merchant_name"] == exp_merchant, f"{text}: got {tx}"
+
+
+def test_notifications_tx_added_bill_reminders_prefs_and_token_validation(client: TestClient):
+    _, headers = _register_user(client)
+    cats = client.get("/api/v1/categories", headers=headers).json()
+    food_id = next(c["id"] for c in cats if c["name"] == "Food")
+    rent_id = next(c["id"] for c in cats if c["name"] == "Rent")
+    salary_id = next(c["id"] for c in cats if c["name"] == "Monthly Salary")
+
+    # 1. Invalid Expo push token rejected cleanly
+    bad_tok = client.put(
+        "/api/v1/notifications/preferences",
+        headers=headers,
+        json={"expo_push_token": "not-a-valid-token"},
+    )
+    assert bad_tok.status_code == 400
+
+    # 2. Valid preferences update including tts_auto_speak & bill_reminders_enabled
+    ok_pref = client.put(
+        "/api/v1/notifications/preferences",
+        headers=headers,
+        json={
+            "tts_auto_speak": True,
+            "tts_language": "gu",
+            "bill_reminders_enabled": True,
+            "transaction_alerts_enabled": True,
+        },
+    )
+    assert ok_pref.status_code == 200
+    assert ok_pref.json()["tts_auto_speak"] is True
+    assert ok_pref.json()["tts_language"] == "gu"
+
+    # 3. Adding Expense and Income creates notifications with delivery_status
+    today = date.today()
+    client.post(
+        "/api/v1/transactions",
+        headers=headers,
+        json={
+            "transaction_type": "EXPENSE",
+            "title": "Lunch",
+            "amount": 250.0,
+            "category_id": food_id,
+            "payment_mode": "UPI",
+            "transaction_date": today.isoformat(),
+        },
+    )
+    client.post(
+        "/api/v1/transactions",
+        headers=headers,
+        json={
+            "transaction_type": "INCOME",
+            "title": "Bonus Payout",
+            "amount": 5000.0,
+            "category_id": salary_id,
+            "transaction_date": today.isoformat(),
+        },
+    )
+
+    notifs = client.get("/api/v1/notifications", headers=headers).json()["items"]
+    types = {n["notification_type"] for n in notifs}
+    assert "EXPENSE_ADDED" in types
+    assert "INCOME_ADDED" in types
+    assert all("delivery_status" in n for n in notifs)
+
+    # 4. Recurring bill reminder: add Rent in previous month -> smart check emits deduplicated BILL_REMINDER
+    prev_m = 12 if today.month == 1 else today.month - 1
+    prev_y = today.year - 1 if today.month == 1 else today.year
+    client.post(
+        "/api/v1/transactions",
+        headers=headers,
+        json={
+            "transaction_type": "EXPENSE",
+            "title": "House Rent",
+            "amount": 12000.0,
+            "category_id": rent_id,
+            "payment_mode": "UPI",
+            "transaction_date": date(prev_y, prev_m, 5).isoformat(),
+        },
+    )
+    rem1 = client.post("/api/v1/notifications/check-reminders", headers=headers).json()
+    assert any(n["notification_type"] == "BILL_REMINDER" for n in rem1["notifications"])
+    # Second check must NOT duplicate!
+    rem2 = client.post("/api/v1/notifications/check-reminders", headers=headers).json()
+    assert not any(n["notification_type"] == "BILL_REMINDER" for n in rem2["notifications"])
+
+    # 5. Test notification endpoint works
+    test_n = client.post("/api/v1/notifications/test", headers=headers)
+    assert test_n.status_code == 200
+    assert test_n.json()["notification"]["title"] == "Arthly Test Notification"
+

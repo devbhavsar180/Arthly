@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ActivityIndicator,
   Alert,
+  Clipboard,
   FlatList,
   KeyboardAvoidingView,
   Modal,
@@ -17,6 +18,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { ApiError, mobileApi } from "@/lib/api";
+import { speakText, stopSpeaking } from "@/lib/tts";
 import { AppThemeColors, useTheme } from "@/lib/theme-context";
 import { AIChatLanguage, AIConversation, AIMessage } from "@/types";
 
@@ -24,11 +26,11 @@ const MAX_QUESTIONS = 15;
 const LIMIT_BANNER_TEXT =
   "You have reached the 15-message limit for this chat. Start a new chat to continue.";
 
-const SUGGESTED_QUESTIONS = [
-  "How much did I spend this month?",
-  "Where is my money going?",
-  "What is my highest spending category?",
-  "Compare my monthly expenses.",
+const SUGGESTED_CARDS: { text: string; sub: string; icon: keyof typeof Ionicons.glyphMap }[] = [
+  { text: "How much did I spend this month?", sub: "Live monthly total", icon: "wallet-outline" },
+  { text: "Where is my money going?", sub: "Category breakdown", icon: "pie-chart-outline" },
+  { text: "What is my highest spending category?", sub: "Top expense category", icon: "trending-up-outline" },
+  { text: "Compare my monthly expenses.", sub: "This month vs last month", icon: "stats-chart-outline" },
 ];
 
 const LANG_OPTIONS: { code: AIChatLanguage; label: string }[] = [
@@ -72,12 +74,66 @@ export default function MobileAIAssistantScreen() {
   const sendingRef = useRef(false);
   const [errorMsg, setErrorMsg] = useState("");
 
+  // Native Text-to-Speech (expo-speech) state
+  const [speakingId, setSpeakingId] = useState<string | null>(null);
+  const [autoSpeak, setAutoSpeak] = useState(false);
+
   const listRef = useRef<FlatList<AIMessage>>(null);
 
   const userQuestionCount = activeConv?.user_message_count ?? 0;
   const limitReached = Boolean(
     activeConv?.limit_reached || userQuestionCount >= MAX_QUESTIONS
   );
+
+  // Load saved TTS auto-speak preference & clean up speech on unmount
+  useEffect(() => {
+    mobileApi
+      .getNotificationPreferences()
+      .then((p) => {
+        if (typeof p.tts_auto_speak === "boolean") {
+          setAutoSpeak(p.tts_auto_speak);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      stopSpeaking();
+    };
+  }, []);
+
+  const handleToggleSpeak = useCallback(
+    async (msg: AIMessage) => {
+      if (speakingId === msg.id) {
+        await stopSpeaking();
+        setSpeakingId(null);
+        return;
+      }
+      await speakText(msg.content, msg.language || "en", {
+        onStart: () => setSpeakingId(msg.id),
+        onDone: () => setSpeakingId((cur) => (cur === msg.id ? null : cur)),
+        onError: () => setSpeakingId((cur) => (cur === msg.id ? null : cur)),
+      });
+    },
+    [speakingId]
+  );
+
+  const handleToggleAutoSpeak = useCallback(async () => {
+    const next = !autoSpeak;
+    setAutoSpeak(next);
+    if (!next) {
+      await stopSpeaking();
+      setSpeakingId(null);
+    }
+    mobileApi.updateNotificationPreferences({ tts_auto_speak: next }).catch(() => {});
+  }, [autoSpeak]);
+
+  const handleCopy = useCallback((text: string) => {
+    try {
+      Clipboard.setString(text);
+    } catch {
+      // ignore if deprecated Clipboard unavailable
+    }
+  }, []);
 
   const refreshHistory = useCallback(async () => {
     setHistoryLoading(true);
@@ -96,6 +152,8 @@ export default function MobileAIAssistantScreen() {
   }, [refreshHistory]);
 
   const handleNewChat = useCallback(() => {
+    stopSpeaking();
+    setSpeakingId(null);
     setActiveConv(null);
     setMessages([]);
     setSelectedLang("en");
@@ -105,6 +163,8 @@ export default function MobileAIAssistantScreen() {
   }, []);
 
   const handleOpenConversation = useCallback(async (id: string) => {
+    stopSpeaking();
+    setSpeakingId(null);
     setChatLoading(true);
     setErrorMsg("");
     try {
@@ -160,6 +220,8 @@ export default function MobileAIAssistantScreen() {
         return;
       }
 
+      stopSpeaking();
+      setSpeakingId(null);
       sendingRef.current = true;
       setSending(true);
       setErrorMsg("");
@@ -187,6 +249,13 @@ export default function MobileAIAssistantScreen() {
           res.assistant_message.language === "hi"
         ) {
           setSelectedLang(res.assistant_message.language as AIChatLanguage);
+        }
+        if (autoSpeak) {
+          speakText(res.assistant_message.content, res.assistant_message.language || "en", {
+            onStart: () => setSpeakingId(res.assistant_message.id),
+            onDone: () => setSpeakingId((cur) => (cur === res.assistant_message.id ? null : cur)),
+            onError: () => setSpeakingId((cur) => (cur === res.assistant_message.id ? null : cur)),
+          });
         }
         await refreshHistory();
         setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 120);
@@ -218,12 +287,13 @@ export default function MobileAIAssistantScreen() {
         setSending(false);
       }
     },
-    [activeConv, input, limitReached, refreshHistory, selectedLang]
+    [activeConv, autoSpeak, input, limitReached, refreshHistory, selectedLang]
   );
 
   const renderMessage = useCallback(
     ({ item }: { item: AIMessage }) => {
       const isUser = item.role === "user";
+      const isSpeaking = speakingId === item.id;
       return (
         <View
           style={[
@@ -231,6 +301,11 @@ export default function MobileAIAssistantScreen() {
             isUser ? styles.msgRowUser : styles.msgRowAssistant,
           ]}
         >
+          {!isUser && (
+            <View style={styles.aiAvatar}>
+              <Ionicons name="sparkles" size={14} color="#fff" />
+            </View>
+          )}
           <View
             style={[
               styles.bubble,
@@ -238,9 +313,36 @@ export default function MobileAIAssistantScreen() {
             ]}
           >
             {!isUser && (
-              <View style={styles.aiTag}>
-                <Ionicons name="sparkles" size={11} color={colors.brand} />
+              <View style={styles.aiHeaderRow}>
                 <Text style={styles.aiTagText}>Arthly AI</Text>
+                <View style={styles.bubbleActions}>
+                  <TouchableOpacity
+                    onPress={() => handleToggleSpeak(item)}
+                    style={[styles.speakBtn, isSpeaking && styles.speakBtnActive]}
+                    hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                  >
+                    <Ionicons
+                      name={isSpeaking ? "stop" : "volume-high-outline"}
+                      size={13}
+                      color={isSpeaking ? colors.rose : colors.brand}
+                    />
+                    <Text
+                      style={[
+                        styles.speakBtnText,
+                        isSpeaking && { color: colors.rose },
+                      ]}
+                    >
+                      {isSpeaking ? "Stop" : "Listen"}
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={() => handleCopy(item.content)}
+                    hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                    style={styles.copyBtn}
+                  >
+                    <Ionicons name="copy-outline" size={13} color={colors.textLight} />
+                  </TouchableOpacity>
+                </View>
               </View>
             )}
             <Text
@@ -264,17 +366,14 @@ export default function MobileAIAssistantScreen() {
         </View>
       );
     },
-    [colors.brand, styles]
+    [colors.brand, colors.rose, colors.textLight, handleCopy, handleToggleSpeak, speakingId, styles]
   );
 
   return (
     <SafeAreaView style={styles.safe} edges={["top", "bottom"]}>
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity
-          onPress={() => router.back()}
-          style={styles.iconBtn}
-        >
+        <TouchableOpacity onPress={() => router.back()} style={styles.iconBtn}>
           <Ionicons name="arrow-back" size={20} color={colors.text} />
         </TouchableOpacity>
 
@@ -286,6 +385,18 @@ export default function MobileAIAssistantScreen() {
             {userQuestionCount}/{MAX_QUESTIONS} questions · Default English
           </Text>
         </View>
+
+        <TouchableOpacity
+          onPress={handleToggleAutoSpeak}
+          style={[styles.iconBtn, autoSpeak && styles.iconBtnActive]}
+          accessibilityLabel="Toggle auto-speak AI answers"
+        >
+          <Ionicons
+            name={autoSpeak ? "volume-high" : "volume-mute-outline"}
+            size={18}
+            color={autoSpeak ? colors.brand : colors.textMuted}
+          />
+        </TouchableOpacity>
 
         <TouchableOpacity
           onPress={() => {
@@ -344,28 +455,34 @@ export default function MobileAIAssistantScreen() {
             keyboardShouldPersistTaps="handled"
           >
             <View style={styles.welcomeIcon}>
-              <Ionicons name="sparkles" size={28} color={colors.brand} />
+              <Ionicons name="sparkles" size={30} color="#fff" />
+            </View>
+            <View style={styles.privatePill}>
+              <Ionicons name="shield-checkmark-outline" size={12} color={colors.brand} />
+              <Text style={styles.privatePillText}>Private · SQL-Backed Insights</Text>
             </View>
             <Text style={styles.welcomeTitle}>How can I help you today?</Text>
             <Text style={styles.welcomeSub}>
               Ask about monthly expenses, categories, Zepto/Uber/Rapido spend,
-              or tap the scan icon to import a payment screenshot.
+              or tap Listen on any reply to hear it spoken aloud.
             </Text>
 
             <View style={styles.suggestList}>
-              {SUGGESTED_QUESTIONS.map((q) => (
+              {SUGGESTED_CARDS.map((card) => (
                 <TouchableOpacity
-                  key={q}
+                  key={card.text}
                   style={styles.suggestCard}
                   disabled={sending}
-                  onPress={() => handleSend(q)}
+                  onPress={() => handleSend(card.text)}
                 >
-                  <Text style={styles.suggestText}>{q}</Text>
-                  <Ionicons
-                    name="arrow-forward"
-                    size={16}
-                    color={colors.brand}
-                  />
+                  <View style={styles.suggestIconBox}>
+                    <Ionicons name={card.icon} size={18} color={colors.brand} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.suggestText}>{card.text}</Text>
+                    <Text style={styles.suggestSub}>{card.sub}</Text>
+                  </View>
+                  <Ionicons name="arrow-forward" size={16} color={colors.brand} />
                 </TouchableOpacity>
               ))}
             </View>
@@ -385,6 +502,9 @@ export default function MobileAIAssistantScreen() {
 
         {sending && (
           <View style={styles.typingBar}>
+            <View style={styles.aiAvatarSmall}>
+              <Ionicons name="sparkles" size={11} color="#fff" />
+            </View>
             <ActivityIndicator size="small" color={colors.brand} />
             <Text style={styles.typingText}>
               Analyzing your Arthly records...
@@ -401,10 +521,7 @@ export default function MobileAIAssistantScreen() {
         {limitReached && (
           <View style={styles.limitBox}>
             <Text style={styles.limitText}>{LIMIT_BANNER_TEXT}</Text>
-            <TouchableOpacity
-              onPress={handleNewChat}
-              style={styles.limitNewBtn}
-            >
+            <TouchableOpacity onPress={handleNewChat} style={styles.limitNewBtn}>
               <Ionicons name="add" size={16} color="#fff" />
               <Text style={styles.limitNewText}>New Chat</Text>
             </TouchableOpacity>
@@ -417,7 +534,13 @@ export default function MobileAIAssistantScreen() {
             onPress={() => router.push("/screenshot-import")}
             style={styles.scanBtn}
           >
-            <Ionicons name="scan-outline" size={20} color={colors.brand} />
+            <Ionicons name="scan-outline" size={19} color={colors.brand} />
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => router.push("/voice-entry")}
+            style={styles.scanBtn}
+          >
+            <Ionicons name="mic-outline" size={19} color={colors.brand} />
           </TouchableOpacity>
           <TextInput
             style={styles.input}
@@ -467,10 +590,7 @@ export default function MobileAIAssistantScreen() {
               </TouchableOpacity>
             </View>
 
-            <TouchableOpacity
-              onPress={handleNewChat}
-              style={styles.modalNewBtn}
-            >
+            <TouchableOpacity onPress={handleNewChat} style={styles.modalNewBtn}>
               <Ionicons name="add-circle-outline" size={18} color="#fff" />
               <Text style={styles.modalNewText}>Start New Chat</Text>
             </TouchableOpacity>
@@ -548,7 +668,7 @@ const createStyles = (colors: AppThemeColors) =>
     header: {
       flexDirection: "row",
       alignItems: "center",
-      gap: 8,
+      gap: 7,
       paddingHorizontal: 12,
       paddingVertical: 10,
       backgroundColor: colors.surface,
@@ -556,8 +676,8 @@ const createStyles = (colors: AppThemeColors) =>
       borderBottomColor: colors.border,
     },
     iconBtn: {
-      width: 36,
-      height: 36,
+      width: 35,
+      height: 35,
       borderRadius: 10,
       backgroundColor: colors.ivory,
       borderWidth: 1,
@@ -565,16 +685,20 @@ const createStyles = (colors: AppThemeColors) =>
       alignItems: "center",
       justifyContent: "center",
     },
+    iconBtnActive: {
+      backgroundColor: colors.brandSoft,
+      borderColor: colors.brand,
+    },
     newChatBtn: {
-      width: 36,
-      height: 36,
+      width: 35,
+      height: 35,
       borderRadius: 10,
       backgroundColor: colors.brand,
       alignItems: "center",
       justifyContent: "center",
     },
     headerTitle: { fontSize: 15, fontWeight: "800", color: colors.text },
-    headerSub: { fontSize: 11, color: colors.textMuted },
+    headerSub: { fontSize: 10.5, color: colors.textMuted },
     langBar: {
       paddingHorizontal: 12,
       paddingVertical: 8,
@@ -607,16 +731,36 @@ const createStyles = (colors: AppThemeColors) =>
       padding: 20,
     },
     welcomeIcon: {
-      width: 58,
-      height: 58,
-      borderRadius: 18,
-      backgroundColor: colors.brandSoft,
+      width: 62,
+      height: 62,
+      borderRadius: 20,
+      backgroundColor: colors.brand,
       alignItems: "center",
       justifyContent: "center",
-      marginBottom: 14,
+      marginBottom: 12,
+      shadowColor: colors.brand,
+      shadowOpacity: 0.35,
+      shadowOffset: { width: 0, height: 6 },
+      shadowRadius: 10,
+      elevation: 6,
+    },
+    privatePill: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 5,
+      paddingHorizontal: 10,
+      paddingVertical: 4,
+      borderRadius: 99,
+      backgroundColor: colors.brandSoft,
+      marginBottom: 10,
+    },
+    privatePillText: {
+      fontSize: 11,
+      fontWeight: "700",
+      color: colors.brand,
     },
     welcomeTitle: {
-      fontSize: 22,
+      fontSize: 23,
       fontWeight: "800",
       color: colors.text,
       textAlign: "center",
@@ -629,30 +773,58 @@ const createStyles = (colors: AppThemeColors) =>
       marginBottom: 20,
       lineHeight: 18,
     },
-    suggestList: { width: "100%", gap: 8 },
+    suggestList: { width: "100%", gap: 10 },
     suggestCard: {
       flexDirection: "row",
       alignItems: "center",
-      justifyContent: "space-between",
+      gap: 12,
       paddingHorizontal: 14,
       paddingVertical: 13,
-      borderRadius: 14,
+      borderRadius: 16,
       backgroundColor: colors.surface,
       borderWidth: 1,
       borderColor: colors.border,
     },
-    suggestText: {
-      flex: 1,
-      fontSize: 13,
-      fontWeight: "600",
-      color: colors.text,
-      paddingRight: 8,
+    suggestIconBox: {
+      width: 36,
+      height: 36,
+      borderRadius: 11,
+      backgroundColor: colors.brandSoft,
+      alignItems: "center",
+      justifyContent: "center",
     },
-    messagesList: { padding: 14, gap: 10 },
-    msgRow: { flexDirection: "row" },
+    suggestText: {
+      fontSize: 13,
+      fontWeight: "700",
+      color: colors.text,
+    },
+    suggestSub: {
+      fontSize: 11,
+      color: colors.textMuted,
+      marginTop: 1,
+    },
+    messagesList: { padding: 14, gap: 12 },
+    msgRow: { flexDirection: "row", alignItems: "flex-end", gap: 7 },
     msgRowUser: { justifyContent: "flex-end" },
     msgRowAssistant: { justifyContent: "flex-start" },
-    bubble: { maxWidth: "85%", borderRadius: 16, padding: 12 },
+    aiAvatar: {
+      width: 28,
+      height: 28,
+      borderRadius: 10,
+      backgroundColor: colors.brand,
+      alignItems: "center",
+      justifyContent: "center",
+      marginBottom: 2,
+    },
+    aiAvatarSmall: {
+      width: 22,
+      height: 22,
+      borderRadius: 8,
+      backgroundColor: colors.brand,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    bubble: { maxWidth: "82%", borderRadius: 18, padding: 12 },
     bubbleUser: {
       backgroundColor: colors.brand,
       borderBottomRightRadius: 4,
@@ -663,13 +835,34 @@ const createStyles = (colors: AppThemeColors) =>
       borderColor: colors.border,
       borderBottomLeftRadius: 4,
     },
-    aiTag: {
+    aiHeaderRow: {
       flexDirection: "row",
       alignItems: "center",
-      gap: 4,
-      marginBottom: 4,
+      justifyContent: "space-between",
+      marginBottom: 6,
+      paddingBottom: 6,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.divider,
+      gap: 8,
     },
-    aiTagText: { fontSize: 10, fontWeight: "800", color: colors.brand },
+    aiTagText: { fontSize: 11, fontWeight: "800", color: colors.brand },
+    bubbleActions: { flexDirection: "row", alignItems: "center", gap: 6 },
+    speakBtn: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 3,
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+      borderRadius: 99,
+      backgroundColor: colors.brandSoft,
+    },
+    speakBtnActive: {
+      backgroundColor: colors.ivory,
+      borderWidth: 1,
+      borderColor: colors.rose,
+    },
+    speakBtnText: { fontSize: 10, fontWeight: "700", color: colors.brand },
+    copyBtn: { padding: 3 },
     msgText: { fontSize: 13.5, lineHeight: 20 },
     msgTextUser: { color: "#fff" },
     msgTextAssistant: { color: colors.text },
@@ -681,7 +874,7 @@ const createStyles = (colors: AppThemeColors) =>
       alignItems: "center",
       gap: 8,
       paddingHorizontal: 14,
-      paddingVertical: 6,
+      paddingVertical: 8,
     },
     typingText: { fontSize: 12, color: colors.textMuted },
     errorBox: {
@@ -715,17 +908,17 @@ const createStyles = (colors: AppThemeColors) =>
     inputBar: {
       flexDirection: "row",
       alignItems: "flex-end",
-      gap: 8,
-      paddingHorizontal: 12,
+      gap: 7,
+      paddingHorizontal: 10,
       paddingVertical: 10,
       backgroundColor: colors.surface,
       borderTopWidth: 1,
       borderTopColor: colors.border,
     },
     scanBtn: {
-      width: 40,
-      height: 40,
-      borderRadius: 12,
+      width: 38,
+      height: 38,
+      borderRadius: 11,
       backgroundColor: colors.ivory,
       borderWidth: 1,
       borderColor: colors.border,
@@ -735,20 +928,20 @@ const createStyles = (colors: AppThemeColors) =>
     input: {
       flex: 1,
       maxHeight: 96,
-      minHeight: 40,
+      minHeight: 38,
       backgroundColor: colors.ivory,
       borderWidth: 1,
       borderColor: colors.border,
       borderRadius: 12,
       paddingHorizontal: 12,
-      paddingVertical: 9,
+      paddingVertical: 8,
       fontSize: 14,
       color: colors.text,
     },
     sendBtn: {
-      width: 40,
-      height: 40,
-      borderRadius: 12,
+      width: 38,
+      height: 38,
+      borderRadius: 11,
       backgroundColor: colors.brand,
       alignItems: "center",
       justifyContent: "center",

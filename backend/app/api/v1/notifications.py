@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -11,7 +11,14 @@ from app.schemas.arthly_plus import (
     NotificationPreferenceOut,
     NotificationPreferenceUpdate,
 )
-from app.services.notification_service import check_smart_reminders, get_or_create_preferences
+from app.services.notification_service import (
+    check_smart_reminders,
+    create_notification,
+    deliver_push_for_notification_ids,
+    get_or_create_preferences,
+    is_valid_expo_push_token,
+    sync_expo_push_receipts,
+)
 
 router = APIRouter(prefix="/notifications", tags=["Notifications & Reminders"])
 
@@ -113,13 +120,29 @@ def update_notification_preferences(
         "unusual_spending_enabled",
         "monthly_summary_enabled",
         "reminders_enabled",
+        "transaction_alerts_enabled",
+        "bill_reminders_enabled",
         "push_enabled",
         "web_push_enabled",
-        "expo_push_token",
+        "tts_auto_speak",
+        "tts_language",
     ):
         val = getattr(payload, field)
         if val is not None:
             setattr(prefs, field, val)
+
+    if payload.expo_push_token is not None:
+        tok = payload.expo_push_token.strip()
+        if not tok:
+            prefs.expo_push_token = None
+        elif is_valid_expo_push_token(tok):
+            prefs.expo_push_token = tok
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid Expo push token format.",
+            )
+
     db.commit()
     db.refresh(prefs)
     return NotificationPreferenceOut.model_validate(prefs)
@@ -127,11 +150,47 @@ def update_notification_preferences(
 
 @router.post("/check-reminders")
 def run_smart_reminders_check(
+    background_tasks: BackgroundTasks,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     created = check_smart_reminders(db, current_user.id)
+    if created:
+        background_tasks.add_task(deliver_push_for_notification_ids, [n.id for n in created])
     return {
         "new_reminders_count": len(created),
         "notifications": [NotificationOut.model_validate(n) for n in created],
     }
+
+
+@router.post("/test")
+def send_test_notification(
+    background_tasks: BackgroundTasks,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Send a test notification to verify permissions, channel setup, and push delivery."""
+    notif = create_notification(
+        db=db,
+        user_id=current_user.id,
+        title="Arthly Test Notification",
+        message="Push notifications and channels are configured properly on your device.",
+        notification_type="SYSTEM",
+        severity="info",
+        action_url="/notifications",
+    )
+    db.commit()
+    if notif:
+        db.refresh(notif)
+        background_tasks.add_task(deliver_push_for_notification_ids, [notif.id])
+        return {"message": "Test notification queued.", "notification": NotificationOut.model_validate(notif)}
+    return {"message": "Could not queue test notification.", "notification": None}
+
+
+@router.post("/sync-receipts")
+def sync_delivery_receipts(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Check Expo push delivery receipts for sent notifications."""
+    return sync_expo_push_receipts(db, current_user.id)

@@ -1,0 +1,181 @@
+/**
+ * Reliable Android/iOS Push & Local Notifications manager using expo-notifications.
+ * - Creates dedicated Android channels (transactions, alerts, reminders)
+ * - Requests Android 13+ notification permissions safely
+ * - Registers & refreshes Expo Push Token with Arthly backend
+ * - Handles foreground presentation and tap navigation
+ * - Schedules local daily bill/expense reminder when enabled
+ */
+import Constants from "expo-constants";
+import * as Device from "expo-device";
+import * as Notifications from "expo-notifications";
+import { Platform } from "react-native";
+import { mobileApi } from "@/lib/api";
+
+// Ensure notifications are shown cleanly even while the app is open in foreground
+Notifications.setNotificationHandler({
+  handleNotification: async () => ({
+    shouldShowAlert: true,
+    shouldPlaySound: true,
+    shouldSetBadge: true,
+  }),
+});
+
+export const NOTIFICATION_CHANNELS = {
+  transactions: "arthly_transactions",
+  alerts: "arthly_alerts",
+  reminders: "arthly_reminders",
+} as const;
+
+export async function ensureNotificationChannels(): Promise<void> {
+  if (Platform.OS !== "android") return;
+  await Promise.all([
+    Notifications.setNotificationChannelAsync(NOTIFICATION_CHANNELS.transactions, {
+      name: "Transactions",
+      importance: Notifications.AndroidImportance.HIGH,
+      vibrationPattern: [0, 180, 120, 180],
+      lightColor: "#2563EB",
+      sound: "default",
+    }),
+    Notifications.setNotificationChannelAsync(NOTIFICATION_CHANNELS.alerts, {
+      name: "Budget & Financial Alerts",
+      importance: Notifications.AndroidImportance.MAX,
+      vibrationPattern: [0, 250, 200, 250],
+      lightColor: "#F59E0B",
+      sound: "default",
+    }),
+    Notifications.setNotificationChannelAsync(NOTIFICATION_CHANNELS.reminders, {
+      name: "Bills & Savings Reminders",
+      importance: Notifications.AndroidImportance.DEFAULT,
+      lightColor: "#10B981",
+      sound: "default",
+    }),
+  ]);
+}
+
+export async function registerForPushNotificationsAsync(): Promise<{
+  granted: boolean;
+  token: string | null;
+  reason?: string;
+}> {
+  try {
+    await ensureNotificationChannels();
+
+    const existing = await Notifications.getPermissionsAsync();
+    let finalStatus = existing.status;
+    if (finalStatus !== "granted") {
+      const requested = await Notifications.requestPermissionsAsync();
+      finalStatus = requested.status;
+    }
+    if (finalStatus !== "granted") {
+      return {
+        granted: false,
+        token: null,
+        reason: "Notification permission is disabled in Android settings.",
+      };
+    }
+
+    if (!Device.isDevice) {
+      return {
+        granted: true,
+        token: null,
+        reason: "Local notifications enabled (Expo push tokens require a physical device).",
+      };
+    }
+
+    const projectId =
+      Constants?.expoConfig?.extra?.eas?.projectId ||
+      Constants?.easConfig?.projectId ||
+      "de390afc-5b8c-4190-9f01-9b453220dbdf";
+
+    const pushTokenData = await Notifications.getExpoPushTokenAsync({ projectId });
+    const token = pushTokenData?.data || null;
+    if (token) {
+      await mobileApi.updateNotificationPreferences({
+        push_enabled: true,
+        expo_push_token: token,
+      });
+    }
+    return { granted: true, token };
+  } catch (err: any) {
+    return {
+      granted: false,
+      token: null,
+      reason: err?.message || "Could not register push token.",
+    };
+  }
+}
+
+export async function scheduleLocalDailyReminder(enabled: boolean): Promise<void> {
+  try {
+    const existing = await Notifications.getAllScheduledNotificationsAsync();
+    for (const req of existing) {
+      if (req.content.data?.kind === "arthly_daily_reminder") {
+        await Notifications.cancelScheduledNotificationAsync(req.identifier);
+      }
+    }
+    if (!enabled) return;
+
+    await ensureNotificationChannels();
+    await Notifications.scheduleNotificationAsync({
+      content: {
+        title: "Track Today's Expenses",
+        body: "Tap to quickly log expenses by voice or scan a UPI receipt in Arthly.",
+        data: { kind: "arthly_daily_reminder", action_url: "/add-expense" },
+        sound: "default",
+      },
+      trigger: {
+        type: Notifications.SchedulableTriggerInputTypes.DAILY,
+        hour: 20,
+        minute: 30,
+      },
+    });
+  } catch {
+    // non-fatal
+  }
+}
+
+export async function sendInstantLocalNotification(
+  title: string,
+  body: string,
+  actionUrl: string = "/notifications"
+): Promise<void> {
+  try {
+    await ensureNotificationChannels();
+    await Notifications.scheduleNotificationAsync({
+      content: {
+        title,
+        body,
+        data: { action_url: actionUrl },
+        sound: "default",
+      },
+      trigger: null,
+    });
+  } catch {
+    // ignore
+  }
+}
+
+export function addNotificationResponseListener(
+  onNavigate: (actionUrl: string) => void
+) {
+  return Notifications.addNotificationResponseReceivedListener((response) => {
+    const url = response.notification.request.content.data?.action_url;
+    if (typeof url === "string" && url.startsWith("/")) {
+      onNavigate(url);
+    }
+  });
+}
+
+export function addPushTokenRefreshListener() {
+  return Notifications.addPushTokenListener(async (tokenObj) => {
+    const tok = tokenObj?.data;
+    if (typeof tok === "string" && tok.startsWith("ExponentPushToken[")) {
+      try {
+        await mobileApi.updateNotificationPreferences({ expo_push_token: tok });
+      } catch {
+        // retry on next launch
+      }
+    }
+  });
+}

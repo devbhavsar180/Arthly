@@ -183,10 +183,16 @@ class Notification(Base):
     action_url: Mapped[str | None] = mapped_column(String(255), nullable=True)
     dedup_key: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
     metadata_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    delivery_status: Mapped[str] = mapped_column(String(24), nullable=False, default="PENDING")  # PENDING | SENT | RECEIPT_OK | FAILED | SKIPPED | INVALID_TOKEN
+    delivery_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    delivery_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    expo_ticket_id: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
 
     __table_args__ = (
         Index("ix_notifications_user_read_created", "user_id", "is_read", "created_at"),
+        Index("ix_notifications_user_created", "user_id", "created_at"),
     )
 
 
@@ -202,8 +208,12 @@ class NotificationPreference(Base):
     unusual_spending_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     monthly_summary_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     reminders_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    transaction_alerts_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    bill_reminders_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     push_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     web_push_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    tts_auto_speak: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    tts_language: Mapped[str] = mapped_column(String(10), nullable=False, default="en")
     expo_push_token: Mapped[str | None] = mapped_column(String(255), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_utcnow, onupdate=_utcnow

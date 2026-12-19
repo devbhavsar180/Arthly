@@ -13,6 +13,12 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { ApiError, getApiBaseUrl, mobileApi, setApiBaseUrl } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
+import {
+  applyDownloadedUpdateNow,
+  checkAndDownloadUpdateSafely,
+  getUpdateInfo,
+  OtaUpdateStatus,
+} from "@/lib/updates";
 import { AppThemeColors, useTheme } from "@/lib/theme-context";
 import { Category } from "@/types";
 
@@ -42,6 +48,8 @@ export default function ProfileScreen() {
     user?.settings?.preferred_voice_language || "en"
   );
   const [serverUrl, setServerUrl] = useState("");
+  const [otaInfo, setOtaInfo] = useState<OtaUpdateStatus>(() => getUpdateInfo());
+  const [checkingOta, setCheckingOta] = useState(false);
   const [categories, setCategories] = useState<Category[]>([]);
   const [newCatName, setNewCatName] = useState("");
 
@@ -167,6 +175,41 @@ export default function ProfileScreen() {
                 Light Theme
               </Text>
             </TouchableOpacity>
+          </View>
+        </View>
+
+        {/* App Updates (EAS OTA) */}
+        <View style={styles.card}>
+          <Text style={styles.cardTitle}>App Updates (OTA)</Text>
+          <Text style={{ fontSize: 12, color: colors.textMuted, marginBottom: 6 }}>
+            Channel: {otaInfo.channel} · Runtime: {otaInfo.runtimeVersion}
+          </Text>
+          <Text style={{ fontSize: 12, color: colors.text, marginBottom: 10 }}>
+            {otaInfo.message}
+          </Text>
+          <View style={{ flexDirection: "row", gap: 8 }}>
+            <TouchableOpacity
+              style={[styles.chip, { flex: 1, alignItems: "center" }]}
+              disabled={checkingOta}
+              onPress={async () => {
+                setCheckingOta(true);
+                const res = await checkAndDownloadUpdateSafely();
+                setOtaInfo(res);
+                setCheckingOta(false);
+              }}
+            >
+              <Text style={styles.chipText}>
+                {checkingOta ? "Checking..." : "Check for Update"}
+              </Text>
+            </TouchableOpacity>
+            {otaInfo.status === "ready" && (
+              <TouchableOpacity
+                style={[styles.chip, styles.chipActive, { flex: 1, alignItems: "center" }]}
+                onPress={() => applyDownloadedUpdateNow()}
+              >
+                <Text style={styles.chipTextActive}>Restart to Apply</Text>
+              </TouchableOpacity>
+            )}
           </View>
         </View>
 

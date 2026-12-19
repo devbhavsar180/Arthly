@@ -14,6 +14,11 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { mobileApi } from "@/lib/api";
+import {
+  registerForPushNotificationsAsync,
+  scheduleLocalDailyReminder,
+  sendInstantLocalNotification,
+} from "@/lib/notifications";
 import { AppThemeColors, useTheme } from "@/lib/theme-context";
 import { AppNotification, NotificationPreferences } from "@/types";
 
@@ -70,10 +75,38 @@ export default function NotificationsScreen() {
     await loadData();
   };
 
+  const handleTestNotification = async () => {
+    try {
+      const reg = await registerForPushNotificationsAsync();
+      await sendInstantLocalNotification(
+        "Arthly Local Alert Active",
+        "Foreground and background notifications are enabled on this device."
+      );
+      await mobileApi.sendTestNotification();
+      Alert.alert(
+        "Test Sent",
+        reg.granted
+          ? reg.token
+            ? "Local & push test notification sent! Pull down to see delivery status."
+            : "Local notification shown. " + (reg.reason || "")
+          : reg.reason || "Please enable notifications in Android settings."
+      );
+      await loadData();
+    } catch {
+      Alert.alert("Notice", "Could not send test notification.");
+    }
+  };
+
   const handleTogglePref = async (key: keyof NotificationPreferences, val: boolean) => {
     if (!prefs) return;
     setPrefs({ ...prefs, [key]: val });
     try {
+      if (key === "reminders_enabled") {
+        await scheduleLocalDailyReminder(val);
+      }
+      if (key === "push_enabled" && val) {
+        await registerForPushNotificationsAsync();
+      }
       const updated = await mobileApi.updateNotificationPreferences({ [key]: val });
       setPrefs(updated);
     } catch {
@@ -104,6 +137,9 @@ export default function NotificationsScreen() {
             <Text style={styles.title}>Notifications</Text>
             <Text style={styles.sub}>{unreadCount} unread alert(s)</Text>
           </View>
+          <TouchableOpacity onPress={handleTestNotification} style={styles.iconAction}>
+            <Ionicons name="notifications-outline" size={18} color={colors.brand} />
+          </TouchableOpacity>
           <TouchableOpacity onPress={handleCheckReminders} style={styles.iconAction}>
             <Ionicons name="sparkles-outline" size={18} color={colors.brand} />
           </TouchableOpacity>
@@ -143,7 +179,10 @@ export default function NotificationsScreen() {
                 </TouchableOpacity>
               </View>
               <Text style={styles.nMsg}>{n.message}</Text>
-              <Text style={styles.nDate}>{new Date(n.created_at).toLocaleString()}</Text>
+              <Text style={styles.nDate}>
+                {new Date(n.created_at).toLocaleString()}
+                {n.delivery_status ? ` · ${n.delivery_status}` : ""}
+              </Text>
             </TouchableOpacity>
           ))
         )}
@@ -153,10 +192,15 @@ export default function NotificationsScreen() {
             <Text style={styles.sectionTitle}>Alert Preferences</Text>
             {(
               [
+                ["transaction_alerts_enabled", "Expense & Income Added Alerts"],
+                ["bill_reminders_enabled", "Recurring & Upcoming Bill Reminders"],
                 ["budget_alerts_enabled", "Budget Threshold Alerts"],
                 ["goal_alerts_enabled", "Goal Milestones & Reminders"],
                 ["unusual_spending_enabled", "Unusual Spending Alerts"],
-                ["push_enabled", "Mobile Alerts Enabled"],
+                ["monthly_summary_enabled", "Monthly Financial Summaries"],
+                ["reminders_enabled", "Daily Expense Reminder (8:30 PM)"],
+                ["push_enabled", "Mobile Push Alerts Enabled"],
+                ["tts_auto_speak", "Auto-Speak AI Answers"],
               ] as [keyof NotificationPreferences, string][]
             ).map(([k, label]) => (
               <View key={k} style={styles.prefRow}>

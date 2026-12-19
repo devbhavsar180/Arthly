@@ -15,7 +15,18 @@ import {
   MessageSquare,
   Languages,
   ArrowUpRight,
+  Volume2,
+  Square,
+  Copy,
+  Check,
+  TrendingUp,
+  PieChart,
+  BarChart3,
+  Wallet,
+  Mic,
+  User as UserIcon,
 } from "lucide-react";
+import Link from "next/link";
 import { AppShell } from "@/components/layout/AppShell";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
@@ -33,11 +44,31 @@ const MAX_QUESTIONS = 15;
 const LIMIT_BANNER_TEXT =
   "You have reached the 15-message limit for this chat. Start a new chat to continue.";
 
-const SUGGESTED_QUESTIONS = [
-  "How much did I spend this month?",
-  "Where is my money going?",
-  "What is my highest spending category?",
-  "Compare my monthly expenses.",
+const SUGGESTED_CARDS = [
+  {
+    text: "How much did I spend this month?",
+    sub: "Real-time monthly total & breakdown",
+    icon: Wallet,
+    accent: "text-blue-600 bg-blue-50 dark:bg-blue-950/60 dark:text-blue-400",
+  },
+  {
+    text: "Where is my money going?",
+    sub: "Category-wise spending analysis",
+    icon: PieChart,
+    accent: "text-emerald-600 bg-emerald-50 dark:bg-emerald-950/60 dark:text-emerald-400",
+  },
+  {
+    text: "What is my highest spending category?",
+    sub: "Pinpoint your top expense area",
+    icon: TrendingUp,
+    accent: "text-amber-600 bg-amber-50 dark:bg-amber-950/60 dark:text-amber-400",
+  },
+  {
+    text: "Compare my monthly expenses.",
+    sub: "This month vs previous month",
+    icon: BarChart3,
+    accent: "text-indigo-600 bg-indigo-50 dark:bg-indigo-950/60 dark:text-indigo-400",
+  },
 ];
 
 const LANGUAGE_OPTIONS: { code: AIChatLanguage; label: string }[] = [
@@ -46,6 +77,12 @@ const LANGUAGE_OPTIONS: { code: AIChatLanguage; label: string }[] = [
   { code: "hi", label: "हिंदी" },
   { code: "auto", label: "Auto" },
 ];
+
+const LANG_TTS_MAP: Record<string, string> = {
+  en: "en-IN",
+  gu: "gu-IN",
+  hi: "hi-IN",
+};
 
 function formatActivityDate(iso: string): string {
   try {
@@ -61,41 +98,116 @@ function formatActivityDate(iso: string): string {
   }
 }
 
+function cleanSpeechText(text: string): string {
+  return (text || "")
+    .replace(/₹/g, "rupees ")
+    .replace(/[•*_`#>]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 const MessageBubble = React.memo(function MessageBubble({
   message,
+  isSpeaking,
+  onToggleSpeak,
+  copiedId,
+  onCopy,
 }: {
   message: AIMessage;
+  isSpeaking: boolean;
+  onToggleSpeak: (msg: AIMessage) => void;
+  copiedId: string | null;
+  onCopy: (msg: AIMessage) => void;
 }) {
   const isUser = message.role === "user";
+  const isCopied = copiedId === message.id;
+
   return (
-    <div className={`flex ${isUser ? "justify-end" : "justify-start"}`}>
+    <div
+      className={`arthly-msg-in flex items-end gap-2.5 ${
+        isUser ? "justify-end" : "justify-start"
+      }`}
+    >
+      {!isUser && (
+        <div className="w-7 h-7 rounded-xl bg-gradient-to-br from-brand-600 to-indigo-600 text-white flex items-center justify-center shrink-0 shadow-xs mb-1">
+          <Sparkles className="w-3.5 h-3.5" />
+        </div>
+      )}
+
       <div
-        className={`max-w-[85%] sm:max-w-[75%] rounded-2xl px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap shadow-2xs ${
+        className={`max-w-[85%] sm:max-w-[74%] rounded-2xl px-4 py-3 text-[13.5px] leading-relaxed whitespace-pre-wrap transition ${
           isUser
-            ? "bg-brand-600 text-white rounded-br-md"
-            : "bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200/80 dark:border-slate-700 rounded-bl-md"
+            ? "bg-gradient-to-br from-brand-600 to-brand-700 text-white rounded-br-md shadow-sm"
+            : "bg-white dark:bg-slate-800/95 text-slate-800 dark:text-slate-100 border border-slate-200/80 dark:border-slate-700/80 rounded-bl-md shadow-card"
         }`}
       >
         {!isUser && (
-          <div className="flex items-center gap-1.5 mb-1.5 text-[11px] font-semibold text-brand-600 dark:text-brand-400">
-            <Sparkles className="w-3 h-3" />
-            <span>Arthly AI</span>
+          <div className="flex items-center justify-between gap-3 mb-1.5 pb-1.5 border-b border-slate-100 dark:border-slate-700/70">
+            <span className="text-[11px] font-bold text-brand-600 dark:text-brand-400 tracking-wide">
+              Arthly AI
+            </span>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => onToggleSpeak(message)}
+                title={isSpeaking ? "Stop speaking" : "Read answer aloud"}
+                aria-label={isSpeaking ? "Stop speaking" : "Read answer aloud"}
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold transition ${
+                  isSpeaking
+                    ? "bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-300 border border-rose-200 dark:border-rose-800"
+                    : "bg-slate-100 dark:bg-slate-700/70 text-slate-600 dark:text-slate-300 hover:bg-brand-50 hover:text-brand-600 dark:hover:bg-brand-950/60 dark:hover:text-brand-300"
+                }`}
+              >
+                {isSpeaking ? (
+                  <>
+                    <Square className="w-2.5 h-2.5 fill-current" />
+                    Stop
+                  </>
+                ) : (
+                  <>
+                    <Volume2 className="w-3 h-3" />
+                    Listen
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => onCopy(message)}
+                title="Copy response"
+                aria-label="Copy response"
+                className="p-1 rounded-full text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/70 transition"
+              >
+                {isCopied ? (
+                  <Check className="w-3 h-3 text-emerald-500" />
+                ) : (
+                  <Copy className="w-3 h-3" />
+                )}
+              </button>
+            </div>
           </div>
         )}
         <div>{message.content}</div>
         <div
-          className={`mt-1.5 text-[10px] ${
+          className={`mt-2 text-[10px] ${
             isUser
-              ? "text-blue-100 text-right"
+              ? "text-blue-100/90 text-right"
               : "text-slate-400 dark:text-slate-500 flex items-center justify-between gap-3"
           }`}
         >
           <span>{formatActivityDate(message.created_at)}</span>
           {!isUser && message.language && (
-            <span className="uppercase font-semibold">{message.language}</span>
+            <span className="uppercase font-bold tracking-wider px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-700/70 text-slate-500 dark:text-slate-300">
+              {message.language}
+            </span>
           )}
         </div>
       </div>
+
+      {isUser && (
+        <div className="w-7 h-7 rounded-xl bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-200 flex items-center justify-center shrink-0 mb-1">
+          <UserIcon className="w-3.5 h-3.5" />
+        </div>
+      )}
     </div>
   );
 });
@@ -117,7 +229,7 @@ const HistoryItem = React.memo(function HistoryItem({
       onClick={() => onSelect(conv.id)}
       className={`w-full text-left p-3 rounded-xl border transition group flex items-start justify-between gap-2 ${
         isActive
-          ? "bg-brand-50 dark:bg-brand-950/60 border-brand-200 dark:border-brand-800"
+          ? "bg-brand-50 dark:bg-brand-950/60 border-brand-200 dark:border-brand-800 shadow-2xs"
           : "bg-white dark:bg-slate-900 border-slate-200/70 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/70"
       }`}
     >
@@ -193,6 +305,11 @@ export default function ArthlyAIAssistantPage() {
   const [error, setError] = useState("");
   const [statusNotice, setStatusNotice] = useState("");
 
+  // Text-to-Speech (Web Speech API) state
+  const [speakingId, setSpeakingId] = useState<string | null>(null);
+  const [autoSpeak, setAutoSpeak] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
   // Inline screenshot scanning state
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [scanningShot, setScanningShot] = useState(false);
@@ -213,58 +330,158 @@ export default function ArthlyAIAssistantPage() {
   const userQuestionCount = activeConv?.user_message_count ?? 0;
   const limitReached = Boolean(activeConv?.limit_reached || userQuestionCount >= MAX_QUESTIONS);
 
+  // Load saved auto-speak preference from backend & localStorage
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      setAutoSpeak(localStorage.getItem("arthly_tts_auto_speak") === "1");
+    }
+    api
+      .getNotificationPreferences()
+      .then((p) => {
+        if (typeof p.tts_auto_speak === "boolean") {
+          setAutoSpeak(p.tts_auto_speak);
+          if (typeof window !== "undefined") {
+            localStorage.setItem("arthly_tts_auto_speak", p.tts_auto_speak ? "1" : "0");
+          }
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
+
+  const stopSpeech = useCallback(() => {
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+    setSpeakingId(null);
+  }, []);
+
+  const speakMessage = useCallback(
+    (msg: AIMessage) => {
+      if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+        setError("Text-to-speech is not supported in this browser.");
+        return;
+      }
+      const synth = window.speechSynthesis;
+      synth.cancel();
+
+      const cleaned = cleanSpeechText(msg.content);
+      if (!cleaned) return;
+
+      const utter = new SpeechSynthesisUtterance(cleaned);
+      const targetLocale = LANG_TTS_MAP[msg.language || "en"] || "en-IN";
+      utter.lang = targetLocale;
+      utter.rate = 0.98;
+
+      const voices = synth.getVoices();
+      if (voices.length > 0) {
+        const exact = voices.find((v) => v.lang.toLowerCase() === targetLocale.toLowerCase());
+        const prefix = voices.find((v) =>
+          v.lang.toLowerCase().startsWith((msg.language || "en").toLowerCase())
+        );
+        if (exact) utter.voice = exact;
+        else if (prefix) utter.voice = prefix;
+      }
+
+      utter.onstart = () => setSpeakingId(msg.id);
+      utter.onend = () => setSpeakingId((cur) => (cur === msg.id ? null : cur));
+      utter.onerror = () => setSpeakingId((cur) => (cur === msg.id ? null : cur));
+
+      setSpeakingId(msg.id);
+      synth.speak(utter);
+    },
+    []
+  );
+
+  const handleToggleSpeak = useCallback(
+    (msg: AIMessage) => {
+      if (speakingId === msg.id) {
+        stopSpeech();
+      } else {
+        speakMessage(msg);
+      }
+    },
+    [speakingId, speakMessage, stopSpeech]
+  );
+
+  const handleToggleAutoSpeak = useCallback(async () => {
+    const next = !autoSpeak;
+    setAutoSpeak(next);
+    if (typeof window !== "undefined") {
+      localStorage.setItem("arthly_tts_auto_speak", next ? "1" : "0");
+    }
+    if (!next) stopSpeech();
+    api.updateNotificationPreferences({ tts_auto_speak: next }).catch(() => {});
+  }, [autoSpeak, stopSpeech]);
+
+  const handleCopy = useCallback((msg: AIMessage) => {
+    if (typeof navigator !== "undefined" && navigator.clipboard) {
+      navigator.clipboard.writeText(msg.content).catch(() => {});
+      setCopiedId(msg.id);
+      setTimeout(() => setCopiedId((cur) => (cur === msg.id ? null : cur)), 1500);
+    }
+  }, []);
+
   const refreshHistory = useCallback(async () => {
     setHistoryLoading(true);
     try {
       const list = await api.listAIConversations();
       setConversations(list);
     } catch {
-      // non-fatal background refresh
+      // non-fatal
     } finally {
       setHistoryLoading(false);
     }
   }, []);
 
-  // Load ONLY the history list metadata on mount — NEVER auto-open the latest chat!
   useEffect(() => {
     refreshHistory();
   }, [refreshHistory]);
 
-  // Smooth auto-scroll on new messages or inline screenshot card
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages.length, sending, shotAnalysis]);
 
   const handleStartNewChat = useCallback(() => {
+    stopSpeech();
     setActiveConv(null);
     setMessages([]);
-    setSelectedLang("en"); // Reset new chat to English default
+    setSelectedLang("en");
     setInput("");
     setError("");
     setStatusNotice("");
     setShotAnalysis(null);
     setHistoryOpen(false);
     inputRef.current?.focus();
-  }, []);
+  }, [stopSpeech]);
 
-  const handleOpenConversation = useCallback(async (id: string) => {
-    setChatLoading(true);
-    setError("");
-    setStatusNotice("");
-    setShotAnalysis(null);
-    try {
-      const detail = await api.getAIConversation(id);
-      setActiveConv(detail);
-      setMessages(detail.messages || []);
-      const lang = detail.language as AIChatLanguage;
-      setSelectedLang(lang === "en" || lang === "gu" || lang === "hi" ? lang : "en");
-      setHistoryOpen(false);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Could not load conversation.");
-    } finally {
-      setChatLoading(false);
-    }
-  }, []);
+  const handleOpenConversation = useCallback(
+    async (id: string) => {
+      stopSpeech();
+      setChatLoading(true);
+      setError("");
+      setStatusNotice("");
+      setShotAnalysis(null);
+      try {
+        const detail = await api.getAIConversation(id);
+        setActiveConv(detail);
+        setMessages(detail.messages || []);
+        const lang = detail.language as AIChatLanguage;
+        setSelectedLang(lang === "en" || lang === "gu" || lang === "hi" ? lang : "en");
+        setHistoryOpen(false);
+      } catch (err) {
+        setError(err instanceof ApiError ? err.message : "Could not load conversation.");
+      } finally {
+        setChatLoading(false);
+      }
+    },
+    [stopSpeech]
+  );
 
   const handleDeleteConversation = useCallback(
     async (id: string, e: React.MouseEvent) => {
@@ -291,6 +508,7 @@ export default function ArthlyAIAssistantPage() {
         return;
       }
 
+      stopSpeech();
       sendingRef.current = true;
       setSending(true);
       setError("");
@@ -299,7 +517,6 @@ export default function ArthlyAIAssistantPage() {
 
       try {
         let conv = activeConv;
-        // Lazily create a fresh conversation on the first user question so empty screens never clutter History
         if (!conv) {
           conv = await api.createAIConversation({
             language: selectedLang === "auto" ? "en" : selectedLang,
@@ -309,7 +526,6 @@ export default function ArthlyAIAssistantPage() {
 
         const res = await api.sendAIMessage(conv.id, {
           content: text,
-          // Let backend auto-detect Gujarati/Hindi from actual message when user is in "auto" or "en" default
           language: selectedLang === "en" ? "auto" : selectedLang,
         });
 
@@ -321,6 +537,9 @@ export default function ArthlyAIAssistantPage() {
           res.assistant_message.language === "en"
         ) {
           setSelectedLang(res.assistant_message.language as AIChatLanguage);
+        }
+        if (autoSpeak) {
+          speakMessage(res.assistant_message);
         }
         await refreshHistory();
       } catch (err) {
@@ -347,7 +566,7 @@ export default function ArthlyAIAssistantPage() {
         setSending(false);
       }
     },
-    [activeConv, input, limitReached, refreshHistory, selectedLang]
+    [activeConv, autoSpeak, input, limitReached, refreshHistory, selectedLang, speakMessage, stopSpeech]
   );
 
   const handleScreenshotAttach = async (file: File | null) => {
@@ -433,14 +652,14 @@ export default function ArthlyAIAssistantPage() {
 
   return (
     <AppShell>
-      <div className="flex flex-col lg:flex-row gap-4 h-[calc(100vh-8.5rem)] min-h-[560px]">
+      <div className="flex flex-col lg:flex-row gap-4 h-[calc(100vh-8.5rem)] min-h-[580px]">
         {/* Desktop Chat History Sidebar */}
         <aside className="hidden lg:flex flex-col w-72 shrink-0 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-card overflow-hidden">
           <div className="p-4 border-b border-slate-100 dark:border-slate-800 space-y-3">
             <button
               type="button"
               onClick={handleStartNewChat}
-              className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-semibold shadow-xs transition"
+              className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl bg-gradient-to-r from-brand-600 to-indigo-600 hover:from-brand-700 hover:to-indigo-700 text-white text-xs font-semibold shadow-sm transition"
             >
               <Plus className="w-4 h-4" />
               New Chat
@@ -532,10 +751,10 @@ export default function ArthlyAIAssistantPage() {
 
         {/* Main Chat Panel */}
         <section className="flex-1 min-w-0 flex flex-col bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-card overflow-hidden">
-          {/* Chat Header */}
-          <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-3 border-b border-slate-100 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90">
+          {/* Premium Gradient Header */}
+          <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-3 border-b border-slate-100 dark:border-slate-800 bg-gradient-to-r from-white via-brand-50/30 to-white dark:from-slate-900 dark:via-brand-950/20 dark:to-slate-900">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-9 h-9 rounded-xl bg-brand-600 flex items-center justify-center text-white shrink-0 shadow-xs">
+              <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-brand-600 to-indigo-600 flex items-center justify-center text-white shrink-0 shadow-sm">
                 <Sparkles className="w-4 h-4" />
               </div>
               <div className="min-w-0">
@@ -543,12 +762,26 @@ export default function ArthlyAIAssistantPage() {
                   {activeConv ? activeConv.title : "Arthly AI Assistant"}
                 </h1>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Real-time insights from your Arthly data
+                  Private, SQL-backed insights · English, ગુજરાતી &amp; हिंदी
                 </p>
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 sm:gap-2">
+              <button
+                type="button"
+                onClick={handleToggleAutoSpeak}
+                title={autoSpeak ? "Auto-speak is ON" : "Auto-speak is OFF"}
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border transition ${
+                  autoSpeak
+                    ? "bg-brand-50 dark:bg-brand-950/60 border-brand-200 dark:border-brand-800 text-brand-700 dark:text-brand-300"
+                    : "bg-slate-100 dark:bg-slate-800 border-transparent text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700"
+                }`}
+              >
+                <Volume2 className="w-3.5 h-3.5" />
+                <span className="hidden md:inline">{autoSpeak ? "Voice On" : "Voice Off"}</span>
+              </button>
+
               <span
                 className={`px-2.5 py-1 rounded-full text-[11px] font-bold tabular-nums ${
                   limitReached
@@ -584,7 +817,6 @@ export default function ArthlyAIAssistantPage() {
                 className="lg:hidden inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
               >
                 <History className="w-3.5 h-3.5" />
-                History
               </button>
 
               <button
@@ -617,7 +849,7 @@ export default function ArthlyAIAssistantPage() {
           </div>
 
           {/* Messages / Welcome Screen */}
-          <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 space-y-4 bg-[#F8FAFC] dark:bg-slate-950/50">
+          <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 space-y-4 bg-gradient-to-b from-[#F8FAFC] to-slate-50/80 dark:from-slate-950/70 dark:to-slate-900/70">
             {chatLoading ? (
               <div className="flex items-center justify-center py-12 text-xs text-slate-500 gap-2">
                 <span className="w-2 h-2 rounded-full bg-brand-600 animate-bounce" />
@@ -626,45 +858,69 @@ export default function ArthlyAIAssistantPage() {
                 <span>Loading conversation...</span>
               </div>
             ) : messages.length === 0 && !shotAnalysis ? (
-              <div className="h-full flex flex-col items-center justify-center text-center max-w-xl mx-auto py-8">
-                <div className="w-14 h-14 rounded-2xl bg-brand-50 dark:bg-brand-950/60 border border-brand-100 dark:border-brand-900 flex items-center justify-center text-brand-600 dark:text-brand-400 mb-4 shadow-xs">
-                  <Sparkles className="w-7 h-7" />
+              <div className="h-full flex flex-col items-center justify-center text-center max-w-2xl mx-auto py-8">
+                <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-brand-600 to-indigo-600 flex items-center justify-center text-white mb-4 shadow-lg shadow-brand-600/20">
+                  <Sparkles className="w-8 h-8" />
                 </div>
-                <h2 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
+                <span className="px-3 py-1 rounded-full bg-brand-50 dark:bg-brand-950/60 border border-brand-100 dark:border-brand-900 text-[11px] font-bold text-brand-700 dark:text-brand-300 mb-3">
+                  100% Private · Zero External AI APIs
+                </span>
+                <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight">
                   How can I help you today?
                 </h2>
-                <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1.5 max-w-md">
-                  Ask about your monthly expenses, categories, merchant spending (Zepto, Uber, Rapido),
-                  or attach a payment screenshot to scan quickly.
+                <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-2 max-w-md">
+                  Ask about monthly expenses, categories, merchant spending (Zepto, Uber, Rapido),
+                  or tap Listen on any reply to hear it aloud.
                 </p>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 w-full mt-6">
-                  {SUGGESTED_QUESTIONS.map((q) => (
-                    <button
-                      key={q}
-                      type="button"
-                      disabled={sending}
-                      onClick={() => handleSend(q)}
-                      className="flex items-center justify-between gap-2 p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 hover:border-brand-400 dark:hover:border-brand-600 hover:bg-brand-50/40 dark:hover:bg-brand-950/30 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 transition shadow-2xs disabled:opacity-50"
-                    >
-                      <span>{q}</span>
-                      <ArrowUpRight className="w-3.5 h-3.5 text-brand-600 shrink-0" />
-                    </button>
-                  ))}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full mt-7">
+                  {SUGGESTED_CARDS.map((card) => {
+                    const Icon = card.icon;
+                    return (
+                      <button
+                        key={card.text}
+                        type="button"
+                        disabled={sending}
+                        onClick={() => handleSend(card.text)}
+                        className="group flex items-start gap-3 p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 hover:border-brand-400 dark:hover:border-brand-600 hover:shadow-soft text-left transition-all disabled:opacity-50"
+                      >
+                        <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${card.accent}`}>
+                          <Icon className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-bold text-slate-800 dark:text-slate-100 group-hover:text-brand-600 dark:group-hover:text-brand-400 transition">
+                            {card.text}
+                          </p>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                            {card.sub}
+                          </p>
+                        </div>
+                        <ArrowUpRight className="w-4 h-4 text-slate-300 group-hover:text-brand-600 shrink-0 mt-0.5 transition" />
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             ) : (
-              <>
-                {messages.map((msg) => (
-                  <MessageBubble key={msg.id} message={msg} />
-                ))}
-              </>
+              messages.map((msg) => (
+                <MessageBubble
+                  key={msg.id}
+                  message={msg}
+                  isSpeaking={speakingId === msg.id}
+                  onToggleSpeak={handleToggleSpeak}
+                  copiedId={copiedId}
+                  onCopy={handleCopy}
+                />
+              ))
             )}
 
-            {/* Inline loading bubble (no full-screen spinner) */}
+            {/* Inline typing indicator */}
             {(sending || scanningShot) && (
-              <div className="flex justify-start">
-                <div className="bg-white dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 rounded-2xl rounded-bl-md px-4 py-3 text-xs text-slate-500 dark:text-slate-300 flex items-center gap-2 shadow-2xs">
+              <div className="arthly-msg-in flex items-end gap-2.5 justify-start">
+                <div className="w-7 h-7 rounded-xl bg-gradient-to-br from-brand-600 to-indigo-600 text-white flex items-center justify-center shrink-0 shadow-xs">
+                  <Sparkles className="w-3.5 h-3.5" />
+                </div>
+                <div className="bg-white dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 rounded-2xl rounded-bl-md px-4 py-3 text-xs text-slate-500 dark:text-slate-300 flex items-center gap-2 shadow-card">
                   <span className="w-2 h-2 rounded-full bg-brand-600 animate-bounce" />
                   <span className="w-2 h-2 rounded-full bg-brand-600 animate-bounce [animation-delay:0.15s]" />
                   <span className="w-2 h-2 rounded-full bg-brand-600 animate-bounce [animation-delay:0.3s]" />
@@ -675,11 +931,11 @@ export default function ArthlyAIAssistantPage() {
               </div>
             )}
 
-            {/* Inline Screenshot Confirmation Card (never auto-saved!) */}
+            {/* Inline Screenshot Confirmation Card */}
             {shotAnalysis && (
               <form
                 onSubmit={handleConfirmShot}
-                className="max-w-lg bg-white dark:bg-slate-900 rounded-2xl border border-brand-200 dark:border-brand-800 shadow-card p-4 space-y-3"
+                className="arthly-msg-in max-w-lg bg-white dark:bg-slate-900 rounded-2xl border border-brand-200 dark:border-brand-800 shadow-card p-4 space-y-3"
               >
                 <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-800">
                   <div>
@@ -903,6 +1159,13 @@ export default function ArthlyAIAssistantPage() {
               >
                 <ScanLine className="w-4 h-4" />
               </button>
+              <Link
+                href="/voice-entry"
+                title="Voice Expense Entry"
+                className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 hover:text-brand-600 shrink-0 transition"
+              >
+                <Mic className="w-4 h-4" />
+              </Link>
 
               <textarea
                 ref={inputRef}
@@ -923,7 +1186,7 @@ export default function ArthlyAIAssistantPage() {
                 type="button"
                 disabled={limitReached || sending || !input.trim()}
                 onClick={() => handleSend()}
-                className="p-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white disabled:opacity-50 shrink-0 transition shadow-xs"
+                className="p-2.5 rounded-xl bg-gradient-to-br from-brand-600 to-indigo-600 hover:from-brand-700 hover:to-indigo-700 text-white disabled:opacity-50 shrink-0 transition shadow-sm"
                 aria-label="Send message"
               >
                 <Send className="w-4 h-4" />
