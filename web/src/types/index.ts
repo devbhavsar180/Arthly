@@ -438,6 +438,7 @@ export interface PaymentScreenshotRecord {
   extracted_time?: string | null;
   transaction_type?: TransactionType;
   payment_mode?: string | null;
+  payment_status?: "SUCCESS" | "FAILED" | "PENDING" | "REFUNDED" | "UNKNOWN";
   extracted_category: string;
   payment_description?: string | null;
   raw_ocr_text?: string | null;

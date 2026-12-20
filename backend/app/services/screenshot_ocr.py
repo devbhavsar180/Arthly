@@ -13,7 +13,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
-from PIL import Image, ImageOps, ImageStat
+from PIL import Image, ImageFilter, ImageOps, ImageStat
 from sqlalchemy.orm import Session
 
 from app.models.finance_plus import PaymentScreenshot
@@ -258,20 +258,60 @@ _TX_ID_PATTERNS = [
     re.compile(r"\b([0-9]{12})\b"),
     re.compile(r"\b(CICAg[A-Za-z0-9_-]{6,30})\b"),
 ]
+# Ranked amount extraction regexes (avoids picking up subtotals, MRP, discounts, or fees!)
+_AMOUNT_NOISE_LINE_RE = re.compile(
+    r"\b(?:you\s+saved|saved|save\s+₹|save\s+rs|savings?|discount|coupon|promo|cashback|mrp|"
+    r"sub\s*total|subtotal|item\s*total|items\s*total|bag\s*total|product\s*total|"
+    r"delivery\s*fee|delivery\s*charge|handling\s*fee|platform\s*fee|packing\s*fee|"
+    r"packaging|small\s*cart\s*fee|surge\s*fee|rain\s*fee|gst|cgst|sgst|tax|taxes|"
+    r"wallet\s*balance|available\s*balance|closing\s*balance|balance|supercoins?|coins?|"
+    r"free\s*delivery|off\s+on|minimum\s*order|cashback\s*up\s*to)\b",
+    re.IGNORECASE,
+)
+_FINAL_PAID_AMT_RE = re.compile(
+    r"(?:you\s*paid|amount\s*paid|total\s*paid|grand\s*total|net\s*payable|to\s*pay|"
+    r"bill\s*paid|final\s*(?:amount|total|bill)|total\s*fare|ride\s*fare|trip\s*fare|"
+    r"amount\s*(?:debited|credited|received|sent)|money\s*(?:sent|received)|"
+    r"paid\s*successfully|debited|credited|paid)\s*[:\-]?\s*(?:₹|rs\.?|inr)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)",
+    re.IGNORECASE,
+)
+_ORDER_TOTAL_AMT_RE = re.compile(
+    r"(?:order\s*total|bill\s*amount|total\s*amount|total\s*bill|total\s*payable|total)\s*[:\-]?\s*(?:₹|rs\.?|inr)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)",
+    re.IGNORECASE,
+)
 _LABELED_AMT_PATTERNS = [
-    re.compile(
-        r"(?:total\s*(?:amount|paid|bill|fare)?|grand\s*total|amount\s*(?:paid|received|debited|credited|sent)?|you\s*paid|paid|debited|sent|received|credited|bill\s*amount|order\s*total|ride\s*fare|fare)\s*[:\-]?\s*(?:₹|rs\.?|inr)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)",
-        re.IGNORECASE,
-    ),
+    _ORDER_TOTAL_AMT_RE,
     re.compile(
         r"(?:₹|rs\.?|inr)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)",
         re.IGNORECASE,
     ),
     re.compile(
-        r"(?:paid|amount|debited|sent|received|credited|total|fare)\s*[:\-]?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)\b",
+        r"(?:paid|amount|debited|sent|received|credited|grand\s*total|total\s*paid|fare)\s*[:\-]?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)\b",
         re.IGNORECASE,
     ),
 ]
+_FAILED_STATUS_RE = re.compile(
+    r"\b(?:payment\s+failed|transaction\s+failed|txn\s+failed|order\s+failed|"
+    r"failed|declined|unsuccessful|cancelled|canceled|rejected|"
+    r"could\s+not\s+be\s+completed|payment\s+reversed|not\s+completed)\b",
+    re.IGNORECASE,
+)
+_REFUNDED_STATUS_RE = re.compile(
+    r"\b(?:refund\s+(?:successful|completed|processed|credited|initiated)|refunded)\b",
+    re.IGNORECASE,
+)
+_PENDING_STATUS_RE = re.compile(
+    r"\b(?:payment\s+pending|pending|processing|in\s+progress|awaiting\s+confirmation|"
+    r"awaiting\s+payment|under\s+process)\b",
+    re.IGNORECASE,
+)
+_SUCCESS_STATUS_RE = re.compile(
+    r"\b(?:payment\s+successful|paid\s+successfully|transaction\s+successful|"
+    r"order\s+(?:confirmed|delivered|placed|completed)|ride\s+completed|trip\s+completed|"
+    r"money\s+sent|completed|successful|paid\s+to|debited\s+from|credited\s+to|"
+    r"received\s+from|bill\s+paid|thank\s+you\s+for\s+(?:your\s+)?order)\b",
+    re.IGNORECASE,
+)
 _DATE_PATTERNS: list[tuple[re.Pattern[str], list[str]]] = [
     (re.compile(r"\b(\d{4}-\d{2}-\d{2})\b"), ["%Y-%m-%d"]),
     (re.compile(r"\b(\d{1,2}[/-]\d{1,2}[/-]\d{2,4})\b"), ["%d/%m/%Y", "%d-%m-%Y", "%d/%m/%y", "%d-%m-%y"]),
@@ -408,6 +448,22 @@ def _detect_payment_mode(text: str) -> str:
     return "UPI"
 
 
+def detect_payment_status(text: str) -> str:
+    """Classify screenshot payment status: FAILED | REFUNDED | PENDING | SUCCESS | UNKNOWN."""
+    raw = (text or "").strip()
+    if not raw:
+        return "UNKNOWN"
+    if _FAILED_STATUS_RE.search(raw):
+        return "FAILED"
+    if _REFUNDED_STATUS_RE.search(raw):
+        return "REFUNDED"
+    if _PENDING_STATUS_RE.search(raw):
+        return "PENDING"
+    if _SUCCESS_STATUS_RE.search(raw):
+        return "SUCCESS"
+    return "UNKNOWN"
+
+
 def _detect_transaction_type(text: str) -> str:
     """Detect whether screenshot represents an EXPENSE or INCOME."""
     if _INCOME_SIGNAL_RE.search(text or "") and not re.search(r"\bpaid\s+to\b", text or "", re.IGNORECASE):
@@ -489,8 +545,9 @@ def preprocess_image_for_ocr(
     image_bytes: bytes,
     max_dim: int = 1400,
     crop_box: tuple[float, float, float, float] | None = None,
+    binarize: bool = False,
 ) -> bytes:
-    """Resize, optionally crop ROI, convert to high-contrast grayscale, and optimize for fast local OCR."""
+    """Resize (upscale tiny / downscale huge), crop ROI, normalize dark/light themes, sharpen for OCR."""
     with Image.open(io.BytesIO(image_bytes)) as img:
         img = ImageOps.exif_transpose(img)
         if crop_box is not None:
@@ -503,14 +560,21 @@ def preprocess_image_for_ocr(
         if longest > max_dim:
             scale = max_dim / float(longest)
             img = img.resize((max(1, int(w * scale)), max(1, int(h * scale))), Image.Resampling.BILINEAR)
+        elif 0 < longest < 700:
+            # Upscale tiny screenshots so small digits/text are legible for Tesseract
+            scale = min(2.5, 900.0 / float(longest))
+            img = img.resize((max(1, int(w * scale)), max(1, int(h * scale))), Image.Resampling.BICUBIC)
 
         # Convert to grayscale and auto-contrast for sharp text edges
         gray = img.convert("L")
         stat = ImageStat.Stat(gray)
         # If dark-mode screenshot (low mean brightness), invert so OCR sees dark text on light background
-        if stat.mean[0] < 95:
+        if stat.mean[0] < 105:
             gray = ImageOps.invert(gray)
         gray = ImageOps.autocontrast(gray, cutoff=1)
+        if binarize:
+            gray = gray.filter(ImageFilter.SHARPEN)
+            gray = gray.point(lambda p: 255 if p > 155 else 0)
 
         out = io.BytesIO()
         gray.save(out, format="PNG", optimize=False, compress_level=1)
@@ -590,49 +654,73 @@ def _run_fast_local_ocr(image_bytes: bytes) -> str:
         return f"{top_text}\n{bot_text}".strip()
 
     full_buf = preprocess_image_for_ocr(image_bytes, max_dim=1400)
-    return _ocr_buf(full_buf)
+    full_text = _ocr_buf(full_buf)
+    # Fallback sharpened/binarized pass ONLY if initial pass found no clear amount
+    if tess_bin and parse_upi_ocr_text(full_text)["amount"] is None:
+        bin_buf = preprocess_image_for_ocr(image_bytes, max_dim=1400, binarize=True)
+        bin_text = _ocr_buf(bin_buf)
+        if bin_text and parse_upi_ocr_text(bin_text)["amount"] is not None:
+            return f"{full_text}\n{bin_text}".strip()
+    return full_text
+
+
+def _get_line_for_match(text: str, start: int, end: int) -> str:
+    line_start = text.rfind("\n", 0, start) + 1
+    line_end = text.find("\n", end)
+    return text[line_start : len(text) if line_end == -1 else line_end].lower()
 
 
 def _extract_amount_with_confidence(text: str) -> tuple[float | None, bool]:
-    """Extract monetary amount carefully without guessing ambiguous values.
+    """Extract final payable/paid monetary amount carefully, ignoring subtotals/MRP/discounts.
 
     Returns (amount_or_none, is_ambiguous).
     """
     if not text:
         return None, False
 
-    # Priority 1: Explicitly labeled total/paid/received amount with currency symbol
-    labeled_vals: list[float] = []
-    for pat in (_LABELED_AMT_PATTERNS[0],):
-        for m in pat.finditer(text):
-            val_str = m.group(1).replace(",", "")
-            try:
-                val = round(float(val_str), 2)
-                if 0 < val <= 10_000_000:
-                    labeled_vals.append(val)
-            except ValueError:
-                continue
-    if labeled_vals:
-        # Prefer the last/total explicit match if "Total ₹X" appears, or unique value
-        unique = list(dict.fromkeys(labeled_vals))
-        return unique[0], False
+    def _safe_parse(raw: str) -> float | None:
+        try:
+            val = round(float(raw.replace(",", "")), 2)
+            return val if 0 < val <= 10_000_000 else None
+        except ValueError:
+            return None
 
-    # Priority 2: Currency symbol amounts (₹ / Rs. / INR)
+    # Tier 1A: Explicitly settled / final paid amount ("Amount Paid", "You Paid", "Grand Total", "Ride Fare")
+    tier1a: list[float] = []
+    for m in _FINAL_PAID_AMT_RE.finditer(text):
+        line = _get_line_for_match(text, m.start(), m.end())
+        if _AMOUNT_NOISE_LINE_RE.search(line):
+            continue
+        val = _safe_parse(m.group(1))
+        if val is not None:
+            tier1a.append(val)
+    if tier1a:
+        # Prefer the last unique explicit final total when both a line item and "Grand Total" appear
+        unique = list(dict.fromkeys(tier1a))
+        return unique[-1], False
+
+    # Tier 1B: "Order Total" / "Bill Amount" / "Total ₹X" (skipping Item Total / Subtotal / Discount lines!)
+    tier1b: list[float] = []
+    for m in _ORDER_TOTAL_AMT_RE.finditer(text):
+        line = _get_line_for_match(text, m.start(), m.end())
+        if _AMOUNT_NOISE_LINE_RE.search(line):
+            continue
+        val = _safe_parse(m.group(1))
+        if val is not None:
+            tier1b.append(val)
+    if tier1b:
+        unique = list(dict.fromkeys(tier1b))
+        return unique[-1], False
+
+    # Tier 2: Currency symbol amounts (₹ / Rs. / INR) on non-noise lines
     curr_vals: list[float] = []
     for m in _LABELED_AMT_PATTERNS[1].finditer(text):
-        # Skip cashback/discount/saved lines when identifying the primary transaction total
-        line_start = text.rfind("\n", 0, m.start()) + 1
-        line_end = text.find("\n", m.end())
-        line = text[line_start : len(text) if line_end == -1 else line_end].lower()
-        if any(skip in line for skip in ("save ", "saved ", "discount", "coupon", "off on", "minimum", "cashback up to")):
+        line = _get_line_for_match(text, m.start(), m.end())
+        if _AMOUNT_NOISE_LINE_RE.search(line):
             continue
-        val_str = m.group(1).replace(",", "")
-        try:
-            val = round(float(val_str), 2)
-            if 0 < val <= 10_000_000:
-                curr_vals.append(val)
-        except ValueError:
-            continue
+        val = _safe_parse(m.group(1))
+        if val is not None:
+            curr_vals.append(val)
 
     if curr_vals:
         unique = list(dict.fromkeys(curr_vals))
@@ -641,21 +729,19 @@ def _extract_amount_with_confidence(text: str) -> tuple[float | None, bool]:
         # Multiple distinct ₹ values without a clear "Total"/"Paid" label -> ask user confirmation instead of guessing!
         return None, True
 
-    # Priority 3: Action-labeled bare numeric amount (e.g. "Paid 250")
+    # Tier 3: Action-labeled bare numeric amount (e.g. "Paid 250")
     action_vals: list[float] = []
     for m in _LABELED_AMT_PATTERNS[2].finditer(text):
+        line = _get_line_for_match(text, m.start(), m.end())
+        if _AMOUNT_NOISE_LINE_RE.search(line):
+            continue
         val_str = m.group(1).replace(",", "")
-        # Guard against years, 10-digit phone numbers, or 12-digit UTRs
         if "." not in val_str and len(val_str) >= 7:
             continue
-        try:
-            val = round(float(val_str), 2)
-            if val in {2020, 2021, 2022, 2023, 2024, 2025, 2026, 2027, 2028}:
-                continue
-            if 0 < val <= 10_000_000:
-                action_vals.append(val)
-        except ValueError:
+        val = _safe_parse(val_str)
+        if val is None or val in {2020, 2021, 2022, 2023, 2024, 2025, 2026, 2027, 2028}:
             continue
+        action_vals.append(val)
 
     if action_vals:
         unique = list(dict.fromkeys(action_vals))
@@ -683,6 +769,7 @@ def parse_upi_ocr_text(raw_text: str, filename: str = "") -> dict[str, Any]:
     text = (raw_text or "").strip()
     payment_app = _detect_payment_app(text, filename)
     payment_mode = _detect_payment_mode(text)
+    payment_status = detect_payment_status(text)
     tx_type = _detect_transaction_type(text)
 
     # 1. Extract Transaction ID / UTR / Order Ref
@@ -766,10 +853,25 @@ def parse_upi_ocr_text(raw_text: str, filename: str = "") -> dict[str, Any]:
         score = min(score, 0.45)
 
     confirmation_message = None
-    if amount_ambiguous:
+    if payment_status == "FAILED":
+        confirmation_message = (
+            "WARNING: This screenshot shows a FAILED or cancelled payment. "
+            "Do NOT save it unless money was actually debited from your account."
+        )
+    elif payment_status == "PENDING":
+        confirmation_message = (
+            "This payment is still PENDING/processing. Please verify final bank status before saving."
+        )
+    elif amount_ambiguous:
         confirmation_message = "Multiple amounts were detected in this screenshot. Please confirm the exact transaction amount before saving."
     elif amount is None:
-        confirmation_message = "Could not clearly detect the transaction amount. Please enter and confirm the amount before saving."
+        if not text:
+            confirmation_message = (
+                "No readable text was detected in this screenshot. Please enter the amount and merchant manually, "
+                "or paste the receipt text into the OCR hint field."
+            )
+        else:
+            confirmation_message = "Could not clearly detect the transaction amount. Please enter and confirm the amount before saving."
     elif not merchant:
         confirmation_message = "Merchant name could not be identified clearly. Please verify before saving."
 
@@ -780,6 +882,7 @@ def parse_upi_ocr_text(raw_text: str, filename: str = "") -> dict[str, Any]:
         "transaction_time": tx_time,
         "transaction_type": tx_type,
         "payment_mode": payment_mode,
+        "payment_status": payment_status,
         "date_was_extracted": tx_date is not None,
         "merchant_name": merchant,
         "transaction_id": tx_id,
@@ -890,7 +993,8 @@ def analyze_screenshot_and_check_duplicates(
             )
 
     requires_attention = (
-        extracted.get("amount") is None
+        extracted.get("payment_status") in ("FAILED", "PENDING")
+        or extracted.get("amount") is None
         or bool(extracted.get("amount_ambiguous"))
         or float(extracted.get("confidence") or 0) < 0.6
     )
@@ -922,6 +1026,7 @@ def analyze_screenshot_and_check_duplicates(
     elapsed_ms = int((time.perf_counter() - started) * 1000)
     return {
         "screenshot": record,
+        "payment_status": extracted.get("payment_status") or "UNKNOWN",
         "requires_attention": requires_attention,
         "date_was_extracted": bool(extracted.get("date_was_extracted")),
         "confirmation_message": extracted.get("confirmation_message"),

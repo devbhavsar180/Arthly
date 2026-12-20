@@ -106,33 +106,63 @@ export async function registerForPushNotificationsAsync(): Promise<{
   }
 }
 
-export async function scheduleLocalDailyReminder(enabled: boolean): Promise<void> {
+const THREE_DAY_SECONDS = 3 * 24 * 60 * 60; // 259,200 seconds = 3 days
+const THREE_DAY_KIND = "arthly_3day_reminder";
+const LEGACY_DAILY_KIND = "arthly_daily_reminder";
+
+export async function ensureThreeDayReminderScheduled(enabled: boolean): Promise<void> {
   try {
     const existing = await Notifications.getAllScheduledNotificationsAsync();
+
+    // Remove legacy daily reminders if present
     for (const req of existing) {
-      if (req.content.data?.kind === "arthly_daily_reminder") {
+      if (req.content.data?.kind === LEGACY_DAILY_KIND) {
         await Notifications.cancelScheduledNotificationAsync(req.identifier);
       }
     }
-    if (!enabled) return;
+
+    const matchingThreeDay = existing.filter(
+      (req) => req.content.data?.kind === THREE_DAY_KIND
+    );
+
+    if (!enabled) {
+      for (const req of matchingThreeDay) {
+        await Notifications.cancelScheduledNotificationAsync(req.identifier);
+      }
+      return;
+    }
+
+    // Deduplicate if more than one somehow exists, keeping the first active schedule
+    if (matchingThreeDay.length >= 1) {
+      for (const extra of matchingThreeDay.slice(1)) {
+        await Notifications.cancelScheduledNotificationAsync(extra.identifier);
+      }
+      // Do NOT cancel or reset the existing valid 3-day schedule on app launch
+      return;
+    }
 
     await ensureNotificationChannels();
     await Notifications.scheduleNotificationAsync({
       content: {
-        title: "Track Today's Expenses",
-        body: "Tap to quickly log expenses by voice or scan a UPI receipt in Arthly.",
-        data: { kind: "arthly_daily_reminder", action_url: "/add-expense" },
+        title: "Keep Your Expenses Updated",
+        body: "Hey! Have you updated your expenses today? Keep your Arthly records up to date.",
+        data: { kind: THREE_DAY_KIND, action_url: "/ai-assistant" },
         sound: "default",
       },
       trigger: {
-        type: Notifications.SchedulableTriggerInputTypes.DAILY,
-        hour: 20,
-        minute: 30,
+        type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
+        seconds: THREE_DAY_SECONDS,
+        repeats: true,
+        channelId: Platform.OS === "android" ? NOTIFICATION_CHANNELS.reminders : undefined,
       },
     });
   } catch {
     // non-fatal
   }
+}
+
+export async function scheduleLocalDailyReminder(enabled: boolean): Promise<void> {
+  return ensureThreeDayReminderScheduled(enabled);
 }
 
 export async function sendInstantLocalNotification(

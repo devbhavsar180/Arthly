@@ -19,6 +19,7 @@ from app.services.notification_service import check_unusual_spending, evaluate_b
 from app.services.screenshot_ocr import (
     SCREENSHOT_CATEGORIES,
     analyze_screenshot_and_check_duplicates,
+    detect_payment_status,
 )
 
 router = APIRouter(prefix="/screenshots", tags=["Payment Screenshot AI/OCR"])
@@ -36,6 +37,7 @@ def _to_screenshot_out(rec: PaymentScreenshot) -> ScreenshotOut:
         extracted_time=getattr(rec, "extracted_time", None),
         transaction_type=getattr(rec, "transaction_type", None) or "EXPENSE",
         payment_mode=getattr(rec, "payment_mode", None),
+        payment_status=detect_payment_status(rec.raw_ocr_text or ""),
         extracted_category=rec.extracted_category,
         payment_description=rec.payment_description,
         raw_ocr_text=rec.raw_ocr_text,

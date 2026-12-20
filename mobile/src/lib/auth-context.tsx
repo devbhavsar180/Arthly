@@ -1,5 +1,14 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
-import { clearTokens, getAccessToken, mobileApi, storeTokens } from "@/lib/api";
+import {
+  ApiError,
+  clearTokens,
+  getAccessToken,
+  getCachedUser,
+  getRefreshToken,
+  mobileApi,
+  storeCachedUser,
+  storeTokens,
+} from "@/lib/api";
 import { User } from "@/types";
 
 interface AuthContextValue {
@@ -32,18 +41,31 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
 
   const refreshUser = useCallback(async () => {
-    const token = await getAccessToken();
-    if (!token) {
+    const [token, refreshToken] = await Promise.all([getAccessToken(), getRefreshToken()]);
+    if (!token && !refreshToken) {
       setUser(null);
       setLoading(false);
       return;
     }
+
+    // Immediately restore cached profile so dashboard opens straight away across restarts/offline
+    const cached = await getCachedUser();
+    if (cached) {
+      setUser(cached);
+      setLoading(false);
+    }
+
     try {
       const me = await mobileApi.me();
       setUser(me);
-    } catch {
-      await clearTokens();
-      setUser(null);
+      await storeCachedUser(me);
+    } catch (err) {
+      // ONLY clear session when the server explicitly rejects the session (401/403 after refresh)
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+        await clearTokens();
+        setUser(null);
+      }
+      // On network offline / 429 / 502 / 503 / 504 cold starts, keep user logged in!
     } finally {
       setLoading(false);
     }
@@ -56,6 +78,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const login = async (identifier: string, password: string) => {
     const res = await mobileApi.login({ identifier, password });
     await storeTokens(res.access_token, res.refresh_token);
+    await storeCachedUser(res.user);
     setUser(res.user);
   };
 
@@ -65,12 +88,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   ) => {
     const res = await mobileApi.loginWithOtp({ mobile_number: mobileNumber, ...otpOrToken });
     await storeTokens(res.access_token, res.refresh_token);
+    await storeCachedUser(res.user);
     setUser(res.user);
   };
 
   const register = async (fullName: string, email: string, password: string) => {
     const res = await mobileApi.register({ full_name: fullName, email, password });
     await storeTokens(res.access_token, res.refresh_token);
+    await storeCachedUser(res.user);
     setUser(res.user);
   };
 
@@ -84,6 +109,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }) => {
     const res = await mobileApi.registerWithOtp(payload);
     await storeTokens(res.access_token, res.refresh_token);
+    await storeCachedUser(res.user);
     setUser(res.user);
   };
 

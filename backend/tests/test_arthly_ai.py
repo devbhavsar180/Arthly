@@ -477,3 +477,181 @@ def test_notifications_tx_added_bill_reminders_prefs_and_token_validation(client
     assert test_n.status_code == 200
     assert test_n.json()["notification"]["title"] == "Arthly Test Notification"
 
+
+def test_ai_voice_transaction_draft_confirmation_and_multilingual(client: TestClient):
+    _, headers = _register_user(client)
+    conv = client.post("/api/v1/ai/conversations", headers=headers, json={}).json()
+    cid = conv["id"]
+
+    cases = [
+        ("Add 30 rupees in food expense.", "en", "EXPENSE", 30.0, "Food"),
+        ("Add 250 rupees grocery expense.", "en", "EXPENSE", 250.0, "Groceries"),
+        ("Add 100 rupees petrol expense.", "en", "EXPENSE", 100.0, "Travel"),
+        ("I spent 500 rupees on Zepto.", "en", "EXPENSE", 500.0, "Groceries"),
+        ("Add 5000 rupees salary income.", "en", "INCOME", 5000.0, "Monthly Salary"),
+        ("મેં આજે 100 રૂપિયા ખાવામાં ખર્ચ્યા.", "gu", "EXPENSE", 100.0, "Food"),
+        ("मैंने आज 250 रुपये सब्जी पर खर्च किए।", "hi", "EXPENSE", 250.0, "Groceries"),
+    ]
+
+    first_draft = None
+    for text, exp_lang, exp_type, exp_amt, exp_cat in cases:
+        res = client.post(
+            f"/api/v1/ai/conversations/{cid}/messages",
+            headers=headers,
+            json={"content": text, "language": "auto"},
+        )
+        assert res.status_code == 200, f"{text}: {res.text}"
+        msg = res.json()["assistant_message"]
+        assert msg["intent"] == "add_transaction", f"{text}: {msg}"
+        assert msg["language"] == exp_lang, f"{text}: got lang {msg['language']}"
+        draft = msg["metadata_json"]["transaction_draft"]
+        assert draft["transaction_type"] == exp_type, f"{text}: {draft}"
+        assert draft["amount"] == exp_amt, f"{text}: {draft}"
+        assert draft["category_name"] == exp_cat, f"{text}: {draft}"
+        assert draft["category_id"], f"{text}: missing category_id"
+        assert draft["status"] == "PENDING_CONFIRMATION"
+        assert draft["idempotency_key"]
+        if first_draft is None:
+            first_draft = draft
+
+    # CRITICAL: None of these drafts should have been auto-saved into the DB!
+    txs_before = client.get("/api/v1/transactions", headers=headers).json()
+    assert len(txs_before["items"]) == 0
+
+    # Confirming the first draft via existing POST /transactions persists it immediately
+    saved = client.post(
+        "/api/v1/transactions",
+        headers=headers,
+        json={
+            "transaction_type": first_draft["transaction_type"],
+            "title": first_draft["title"],
+            "amount": first_draft["amount"],
+            "category_id": first_draft["category_id"],
+            "payment_mode": first_draft["payment_mode"] or "Cash",
+            "transaction_date": first_draft["transaction_date"],
+            "notes": first_draft["notes"],
+        },
+    )
+    assert saved.status_code == 201, saved.text
+    txs_after = client.get("/api/v1/transactions", headers=headers).json()
+    assert len(txs_after["items"]) == 1
+    assert float(txs_after["items"][0]["amount"]) == 30.0
+
+    # Missing amount must ask for clarification instead of guessing
+    missing = client.post(
+        f"/api/v1/ai/conversations/{cid}/messages",
+        headers=headers,
+        json={"content": "Add food expense", "language": "en"},
+    ).json()["assistant_message"]
+    assert missing["intent"] == "add_transaction"
+    assert missing["metadata_json"].get("transaction_draft") is None
+    assert "amount" in missing["metadata_json"].get("missing_fields", [])
+
+
+def test_ai_monthly_comparison_graph_metadata(client: TestClient):
+    _, headers = _register_user(client)
+    cats = client.get("/api/v1/categories", headers=headers).json()
+    cat_id = {c["name"]: c["id"] for c in cats if c["type"] == "EXPENSE"}
+
+    txs = [
+        ("EXPENSE", "Zepto", 1200.0, cat_id["Groceries"], "2026-11-03"),
+        ("EXPENSE", "Rent", 15000.0, cat_id["Rent"], "2026-11-05"),
+        ("EXPENSE", "Food", 800.0, cat_id["Food"], "2026-11-12"),
+        ("EXPENSE", "Zepto", 900.0, cat_id["Groceries"], "2026-12-04"),
+        ("EXPENSE", "Rapido", 150.0, cat_id["Travel"], "2026-12-08"),
+        ("EXPENSE", "Rent", 12000.0, cat_id["Rent"], "2026-12-05"),
+    ]
+    for ttype, title, amt, cid_cat, tdate in txs:
+        client.post(
+            "/api/v1/transactions",
+            headers=headers,
+            json={
+                "transaction_type": ttype,
+                "title": title,
+                "amount": amt,
+                "category_id": cid_cat,
+                "payment_mode": "UPI",
+                "transaction_date": tdate,
+            },
+        )
+
+    conv = client.post("/api/v1/ai/conversations", headers=headers, json={}).json()
+    res = client.post(
+        f"/api/v1/ai/conversations/{conv['id']}/messages",
+        headers=headers,
+        json={"content": "Compare November and December"},
+    )
+    assert res.status_code == 200
+    comp = res.json()["assistant_message"]["metadata_json"]["comparison"]
+    assert comp["month_1"]["expenses"] == 17000.0
+    assert comp["month_2"]["expenses"] == 13050.0
+    assert comp["expense_diff"] == -3950.0
+    assert comp["expense_pct_change"] == -23.2
+    assert comp["direction"] == "decrease"
+    assert comp["highest_category"]["category"] == "Rent"
+    assert comp["lowest_category"]["category"] == "Travel"
+    assert len(comp["monthly_bar_series"]) == 2
+    assert len(comp["category_comparison"]) == 4
+    assert len(comp["daily_trend_series"]) >= 30
+    assert isinstance(comp["is_month_to_date"], bool)
+
+
+def test_screenshot_payment_status_amount_ranking_and_preprocessing(client: TestClient):
+    from app.services.screenshot_ocr import (
+        detect_payment_status,
+        parse_upi_ocr_text,
+        preprocess_image_for_ocr,
+    )
+
+    # 1. Order receipt with Item Total, Discount, You Saved, Handling Fee, Grand Total
+    receipt = (
+        "Zepto Order Delivered\n"
+        "Item Total ₹520.00\n"
+        "Handling Fee ₹10.00\n"
+        "Discount -₹80.00\n"
+        "You Saved ₹120.00\n"
+        "Grand Total ₹450.00\n"
+        "12 Dec 2026 07:45 PM\n"
+        "UPI Ref 412345678901\n"
+    )
+    parsed = parse_upi_ocr_text(receipt)
+    assert parsed["merchant_name"] == "Zepto"
+    assert parsed["category"] == "Groceries"
+    assert parsed["amount"] == 450.0
+    assert parsed["payment_status"] == "SUCCESS"
+
+    # 2. Failed payment detection MUST flag attention and warn user
+    failed = parse_upi_ocr_text("Payment Failed\nRapido Bike Ride\nPaid ₹349\nUPI Ref 998877665544")
+    assert failed["merchant_name"] == "Rapido"
+    assert failed["category"] == "Travel"
+    assert failed["payment_status"] == "FAILED"
+    assert "FAILED" in (failed["confirmation_message"] or "")
+
+    # 3. Pending payment detection
+    assert detect_payment_status("Payment Pending for Uber Cab ₹220") == "PENDING"
+    assert detect_payment_status("Refund Processed ₹180 Blinkit") == "REFUNDED"
+    assert detect_payment_status("Money sent successfully to Swiggy Instamart ₹310") == "SUCCESS"
+
+    # 4. End-to-end API returns payment_status & handles tiny dark-mode + large light-mode PNGs
+    _, headers = _register_user(client)
+    for bg, size in [((15, 20, 30), (320, 560)), ((250, 250, 250), (2200, 1100))]:
+        img = Image.new("RGB", size, color=bg)
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        processed = preprocess_image_for_ocr(buf.getvalue())
+        assert len(processed) > 0
+
+        res = client.post(
+            "/api/v1/screenshots/analyze",
+            headers=headers,
+            files={"file": ("rapido_failed.png", buf.getvalue(), "image/png")},
+            data={"ocr_text": "Payment Failed\nRapido Auto\n₹145\n2026-12-19"},
+        )
+        assert res.status_code == 201, res.text
+        data = res.json()
+        assert data["screenshot"]["merchant_name"] == "Rapido"
+        assert data["screenshot"]["extracted_category"] == "Travel"
+        assert data["screenshot"]["payment_status"] == "FAILED"
+        assert data["requires_attention"] is True
+
+

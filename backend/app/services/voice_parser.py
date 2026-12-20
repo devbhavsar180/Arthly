@@ -15,7 +15,7 @@ CATEGORY_MAPPINGS = [
         "type": "INCOME",
         "keywords": [
             "salary", "pagar", "tankhah", "darmoho", "veytan", "vetan", "salry",
-            "પગાર", "સેલેરી", "વેતન", "દરમાહો"
+            "પગાર", "સેલેરી", "વેતન", "દરમાહો", "वेतन", "सैलरी", "तनख्वाह"
         ],
     },
     {
@@ -63,7 +63,7 @@ CATEGORY_MAPPINGS = [
         "keywords": [
             "swiggy instamart", "instamart", "zepto", "blinkit", "grofers", "bigbasket", "big basket",
             "jiomart", "jio mart", "dmart", "d-mart", "groceries", "grocery", "kirana", "ration", "mart", "supermarket",
-            "કરીયાણું", "રાશન", "ગ્રોસરી"
+            "કરીયાણું", "રાશન", "ગ્રોસરી", "किराना", "राशन", "ग्रोसरी"
         ],
     },
     {
@@ -104,11 +104,11 @@ CATEGORY_MAPPINGS = [
     },
     {
         "category": "Food",
-        "title": "Restaurant / Food",
+        "title": "Food",
         "type": "EXPENSE",
         "keywords": [
-            "hotel", "restaurant", "food", "swiggy", "zomato", "pizza", "burger", "dhaba", "khavanu",
-            "જમવાનું", "હોટેલ", "રેસ્ટોરન્ટ"
+            "hotel", "restaurant", "food", "meal", "swiggy", "zomato", "pizza", "burger", "dhaba", "khavanu", "khana",
+            "જમવાનું", "ખાવાનું", "ખાવામાં", "હોટેલ", "રેસ્ટોરન્ટ", "खाना", "खाने", "भोजन"
         ],
     },
     {

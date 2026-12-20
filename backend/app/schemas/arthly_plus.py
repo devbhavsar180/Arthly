@@ -226,6 +226,7 @@ class ScreenshotOut(BaseModel):
     extracted_time: str | None = None
     transaction_type: Literal["EXPENSE", "INCOME"] = "EXPENSE"
     payment_mode: str | None = None
+    payment_status: Literal["SUCCESS", "FAILED", "PENDING", "REFUNDED", "UNKNOWN"] = "UNKNOWN"
     extracted_category: str
     payment_description: str | None = None
     raw_ocr_text: str | None = None

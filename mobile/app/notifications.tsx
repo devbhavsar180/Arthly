@@ -15,8 +15,8 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { mobileApi } from "@/lib/api";
 import {
+  ensureThreeDayReminderScheduled,
   registerForPushNotificationsAsync,
-  scheduleLocalDailyReminder,
   sendInstantLocalNotification,
 } from "@/lib/notifications";
 import { AppThemeColors, useTheme } from "@/lib/theme-context";
@@ -102,7 +102,7 @@ export default function NotificationsScreen() {
     setPrefs({ ...prefs, [key]: val });
     try {
       if (key === "reminders_enabled") {
-        await scheduleLocalDailyReminder(val);
+        await ensureThreeDayReminderScheduled(val);
       }
       if (key === "push_enabled" && val) {
         await registerForPushNotificationsAsync();
@@ -198,7 +198,7 @@ export default function NotificationsScreen() {
                 ["goal_alerts_enabled", "Goal Milestones & Reminders"],
                 ["unusual_spending_enabled", "Unusual Spending Alerts"],
                 ["monthly_summary_enabled", "Monthly Financial Summaries"],
-                ["reminders_enabled", "Daily Expense Reminder (8:30 PM)"],
+                ["reminders_enabled", "Expense Reminder (Every 3 Days)"],
                 ["push_enabled", "Mobile Push Alerts Enabled"],
                 ["tts_auto_speak", "Auto-Speak AI Answers"],
               ] as [keyof NotificationPreferences, string][]

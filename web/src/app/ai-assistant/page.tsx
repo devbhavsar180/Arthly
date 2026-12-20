@@ -24,10 +24,11 @@ import {
   BarChart3,
   Wallet,
   Mic,
+  MicOff,
   User as UserIcon,
 } from "lucide-react";
-import Link from "next/link";
 import { AppShell } from "@/components/layout/AppShell";
+import { AiComparisonCard, MonthlyComparisonData } from "@/components/ai/AiComparisonCard";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { formatCurrency, getTodayIso, PAYMENT_MODES } from "@/lib/format";
@@ -106,21 +107,56 @@ function cleanSpeechText(text: string): string {
     .trim();
 }
 
+interface TransactionDraft {
+  title: string;
+  amount: number;
+  transaction_type: TransactionType;
+  category_id: string | null;
+  category_name: string;
+  merchant_name?: string | null;
+  transaction_date: string;
+  payment_mode?: string | null;
+  notes?: string | null;
+  status?: string;
+  idempotency_key: string;
+}
+
 const MessageBubble = React.memo(function MessageBubble({
   message,
   isSpeaking,
   onToggleSpeak,
   copiedId,
   onCopy,
+  currencySymbol,
+  currencyCode,
+  draftStatus,
+  confirmingDraftKey,
+  onConfirmDraft,
+  onCancelDraft,
 }: {
   message: AIMessage;
   isSpeaking: boolean;
   onToggleSpeak: (msg: AIMessage) => void;
   copiedId: string | null;
   onCopy: (msg: AIMessage) => void;
+  currencySymbol: string;
+  currencyCode: string;
+  draftStatus: Record<string, "saved" | "cancelled">;
+  confirmingDraftKey: string | null;
+  onConfirmDraft: (draft: TransactionDraft) => void;
+  onCancelDraft: (key: string) => void;
 }) {
   const isUser = message.role === "user";
   const isCopied = copiedId === message.id;
+  const comparison = !isUser
+    ? (message.metadata_json?.comparison as MonthlyComparisonData | undefined)
+    : undefined;
+  const draft = !isUser
+    ? (message.metadata_json?.transaction_draft as TransactionDraft | undefined)
+    : undefined;
+  const draftState = draft ? draftStatus[draft.idempotency_key] : undefined;
+  const isDraftConfirming = draft ? confirmingDraftKey === draft.idempotency_key : false;
+  const isWideCard = Boolean(comparison || draft);
 
   return (
     <div
@@ -135,7 +171,9 @@ const MessageBubble = React.memo(function MessageBubble({
       )}
 
       <div
-        className={`max-w-[85%] sm:max-w-[74%] rounded-2xl px-4 py-3 text-[13.5px] leading-relaxed whitespace-pre-wrap transition ${
+        className={`${
+          isWideCard ? "w-full max-w-[92%] sm:max-w-[82%]" : "max-w-[85%] sm:max-w-[74%]"
+        } rounded-2xl px-4 py-3 text-[13.5px] leading-relaxed whitespace-pre-wrap transition ${
           isUser
             ? "bg-gradient-to-br from-brand-600 to-brand-700 text-white rounded-br-md shadow-sm"
             : "bg-white dark:bg-slate-800/95 text-slate-800 dark:text-slate-100 border border-slate-200/80 dark:border-slate-700/80 rounded-bl-md shadow-card"
@@ -187,6 +225,95 @@ const MessageBubble = React.memo(function MessageBubble({
           </div>
         )}
         <div>{message.content}</div>
+
+        {/* Graphical Monthly Expense Comparison Card */}
+        {comparison && (
+          <AiComparisonCard
+            data={comparison}
+            currencySymbol={currencySymbol}
+            currencyCode={currencyCode}
+          />
+        )}
+
+        {/* Voice / Text Transaction Preview Confirmation Card */}
+        {draft && (
+          <div className="mt-3 rounded-2xl border border-brand-200/90 dark:border-brand-800 bg-brand-50/40 dark:bg-slate-900/80 p-3.5 space-y-2.5 whitespace-normal">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-slate-900 dark:text-white">
+                Transaction Preview
+              </span>
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                  draft.transaction_type === "INCOME"
+                    ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300"
+                    : "bg-blue-100 text-blue-700 dark:bg-blue-950/70 dark:text-blue-300"
+                }`}
+              >
+                {draft.transaction_type}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <div className="rounded-xl bg-white dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700/70 p-2">
+                <p className="text-[10px] text-slate-400 font-semibold">Amount</p>
+                <p className="font-extrabold text-sm text-slate-900 dark:text-white tabular-nums">
+                  {formatCurrency(draft.amount, currencySymbol, currencyCode)}
+                </p>
+              </div>
+              <div className="rounded-xl bg-white dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700/70 p-2">
+                <p className="text-[10px] text-slate-400 font-semibold">Category</p>
+                <p className="font-bold text-slate-800 dark:text-slate-100 truncate">
+                  {draft.category_name}
+                </p>
+              </div>
+              <div className="rounded-xl bg-white dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700/70 p-2">
+                <p className="text-[10px] text-slate-400 font-semibold">Title / Merchant</p>
+                <p className="font-semibold text-slate-800 dark:text-slate-100 truncate">
+                  {draft.title}
+                </p>
+              </div>
+              <div className="rounded-xl bg-white dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700/70 p-2">
+                <p className="text-[10px] text-slate-400 font-semibold">Date</p>
+                <p className="font-semibold text-slate-800 dark:text-slate-100">
+                  {draft.transaction_date === getTodayIso() ? "Today" : draft.transaction_date}
+                </p>
+              </div>
+            </div>
+
+            {draftState === "saved" ? (
+              <div className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                Added to your Arthly ledger!
+              </div>
+            ) : draftState === "cancelled" ? (
+              <div className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold text-slate-500">
+                <XCircle className="w-4 h-4 shrink-0" />
+                Cancelled — not saved.
+              </div>
+            ) : (
+              <div className="flex items-center gap-2 pt-0.5">
+                <button
+                  type="button"
+                  disabled={isDraftConfirming}
+                  onClick={() => onConfirmDraft(draft)}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition disabled:opacity-50"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  {isDraftConfirming ? "Adding..." : "Confirm & Add"}
+                </button>
+                <button
+                  type="button"
+                  disabled={isDraftConfirming}
+                  onClick={() => onCancelDraft(draft.idempotency_key)}
+                  className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 transition"
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
         <div
           className={`mt-2 text-[10px] ${
             isUser
@@ -323,6 +450,14 @@ export default function ArthlyAIAssistantPage() {
   const [shotRefId, setShotRefId] = useState("");
   const [shotNotes, setShotNotes] = useState("");
   const [confirmingShot, setConfirmingShot] = useState(false);
+
+  // Voice transaction entry (inline Web Speech API) + draft confirmation state
+  const [isRecordingVoice, setIsRecordingVoice] = useState(false);
+  const [voiceTranscript, setVoiceTranscript] = useState("");
+  const recognitionRef = useRef<any>(null);
+  const [draftStatus, setDraftStatus] = useState<Record<string, "saved" | "cancelled">>({});
+  const [confirmingDraftKey, setConfirmingDraftKey] = useState<string | null>(null);
+  const draftLockRef = useRef<Set<string>>(new Set());
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -643,6 +778,164 @@ export default function ArthlyAIAssistantPage() {
     setShotAnalysis(null);
   };
 
+  // --- Inline Voice Recording (Web Speech API, zero external paid services) ---
+  const stopVoiceRecording = useCallback((cancel = false) => {
+    const rec = recognitionRef.current;
+    recognitionRef.current = null;
+    if (rec) {
+      if (cancel) rec._arthlyCancelled = true;
+      try {
+        rec.stop();
+      } catch {
+        // ignore already stopped
+      }
+    }
+    setIsRecordingVoice(false);
+    if (cancel) setVoiceTranscript("");
+  }, []);
+
+  const handleToggleVoiceRecording = useCallback(() => {
+    if (isRecordingVoice) {
+      stopVoiceRecording(false);
+      return;
+    }
+    if (limitReached) {
+      setError(LIMIT_BANNER_TEXT);
+      return;
+    }
+    if (typeof window === "undefined") return;
+    const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SpeechRec) {
+      setError(
+        "Voice recognition is not supported in this browser. Try Chrome or Edge, or type e.g. \"Add 30 rupees in food expense\"."
+      );
+      return;
+    }
+
+    stopSpeech();
+    setError("");
+    setVoiceTranscript("");
+
+    const rec = new SpeechRec();
+    rec.continuous = false;
+    rec.interimResults = true;
+    rec.maxAlternatives = 1;
+    rec.lang =
+      selectedLang === "gu" ? "gu-IN" : selectedLang === "hi" ? "hi-IN" : "en-IN";
+    rec._arthlyCancelled = false;
+
+    let latestFinal = "";
+    rec.onresult = (event: any) => {
+      let interim = "";
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const chunk = event.results[i][0]?.transcript || "";
+        if (event.results[i].isFinal) {
+          latestFinal += `${chunk} `;
+        } else {
+          interim += chunk;
+        }
+      }
+      setVoiceTranscript(`${latestFinal}${interim}`.trim());
+    };
+    rec.onerror = (ev: any) => {
+      if (rec._arthlyCancelled) return;
+      if (ev?.error === "not-allowed") {
+        setError("Microphone permission was denied. Please allow mic access in browser settings.");
+      } else if (ev?.error === "no-speech") {
+        setError("No speech detected. Please speak clearly and try again.");
+      } else {
+        setError("Could not capture speech. Please try again.");
+      }
+      setIsRecordingVoice(false);
+    };
+    rec.onend = () => {
+      const wasCancelled = Boolean(rec._arthlyCancelled);
+      recognitionRef.current = null;
+      setIsRecordingVoice(false);
+      const finalText = latestFinal.trim();
+      setVoiceTranscript("");
+      if (!wasCancelled && finalText) {
+        handleSend(finalText);
+      }
+    };
+
+    try {
+      recognitionRef.current = rec;
+      setIsRecordingVoice(true);
+      rec.start();
+    } catch {
+      recognitionRef.current = null;
+      setIsRecordingVoice(false);
+      setError("Could not start microphone recording.");
+    }
+  }, [handleSend, isRecordingVoice, limitReached, selectedLang, stopSpeech, stopVoiceRecording]);
+
+  useEffect(() => {
+    return () => {
+      if (recognitionRef.current) {
+        recognitionRef.current._arthlyCancelled = true;
+        try {
+          recognitionRef.current.stop();
+        } catch {
+          // ignore
+        }
+      }
+    };
+  }, []);
+
+  // --- Confirm & Add / Cancel Transaction Draft inside AI Chat ---
+  const handleConfirmDraft = useCallback(
+    async (draft: TransactionDraft) => {
+      if (draftLockRef.current.has(draft.idempotency_key)) return;
+      if (draftStatus[draft.idempotency_key]) return;
+      draftLockRef.current.add(draft.idempotency_key);
+      setConfirmingDraftKey(draft.idempotency_key);
+      setError("");
+
+      try {
+        let catId = draft.category_id;
+        if (!catId) {
+          const cats = await api.listCategories(draft.transaction_type);
+          const match =
+            cats.find((c) => c.name.toLowerCase() === draft.category_name.toLowerCase()) ||
+            cats.find((c) => c.name.toLowerCase().includes("other")) ||
+            cats[0];
+          if (!match) {
+            throw new Error("No matching category found. Please create a category first.");
+          }
+          catId = match.id;
+        }
+        const saved = await api.createTransaction({
+          transaction_type: draft.transaction_type,
+          title: draft.title,
+          amount: Number(draft.amount),
+          category_id: catId,
+          payment_mode: draft.transaction_type === "EXPENSE" ? draft.payment_mode || "Cash" : null,
+          transaction_date: draft.transaction_date || getTodayIso(),
+          notes: draft.notes || null,
+        });
+        setDraftStatus((prev) => ({ ...prev, [draft.idempotency_key]: "saved" }));
+        setStatusNotice(
+          `Added ${saved.transaction_type.toLowerCase()}: "${saved.title}" (${formatCurrency(
+            saved.amount,
+            currencySymbol,
+            currencyCode
+          )}) under ${saved.category_name}.`
+        );
+      } catch (err) {
+        draftLockRef.current.delete(draft.idempotency_key);
+        setError(err instanceof ApiError ? err.message : "Could not save transaction.");
+      } finally {
+        setConfirmingDraftKey(null);
+      }
+    },
+    [currencyCode, currencySymbol, draftStatus]
+  );
+
+  const handleCancelDraft = useCallback((key: string) => {
+    setDraftStatus((prev) => ({ ...prev, [key]: "cancelled" }));
+  }, []);
+
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
@@ -910,6 +1203,12 @@ export default function ArthlyAIAssistantPage() {
                   onToggleSpeak={handleToggleSpeak}
                   copiedId={copiedId}
                   onCopy={handleCopy}
+                  currencySymbol={currencySymbol}
+                  currencyCode={currencyCode}
+                  draftStatus={draftStatus}
+                  confirmingDraftKey={confirmingDraftKey}
+                  onConfirmDraft={handleConfirmDraft}
+                  onCancelDraft={handleCancelDraft}
                 />
               ))
             )}
@@ -953,15 +1252,33 @@ export default function ArthlyAIAssistantPage() {
                         : ""}
                     </p>
                   </div>
-                  <span
-                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                      shotAnalysis.requires_attention
-                        ? "bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300"
-                        : "bg-sage-50 text-sage-700 dark:bg-emerald-950/60 dark:text-emerald-300"
-                    }`}
-                  >
-                    {shotAnalysis.requires_attention ? "Confirm Details" : "Ready"}
-                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {shotAnalysis.screenshot.payment_status &&
+                      shotAnalysis.screenshot.payment_status !== "UNKNOWN" && (
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                            shotAnalysis.screenshot.payment_status === "FAILED"
+                              ? "bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300"
+                              : shotAnalysis.screenshot.payment_status === "PENDING"
+                              ? "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
+                              : shotAnalysis.screenshot.payment_status === "REFUNDED"
+                              ? "bg-blue-100 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300"
+                              : "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
+                          }`}
+                        >
+                          {shotAnalysis.screenshot.payment_status}
+                        </span>
+                      )}
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                        shotAnalysis.requires_attention
+                          ? "bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300"
+                          : "bg-sage-50 text-sage-700 dark:bg-emerald-950/60 dark:text-emerald-300"
+                      }`}
+                    >
+                      {shotAnalysis.requires_attention ? "Confirm Details" : "Ready"}
+                    </span>
+                  </div>
                 </div>
 
                 {shotAnalysis.confirmation_message && (
@@ -1140,6 +1457,25 @@ export default function ArthlyAIAssistantPage() {
             </div>
           )}
 
+          {/* Live Voice Recording Indicator */}
+          {isRecordingVoice && (
+            <div className="mx-4 mb-1 mt-2 p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-ping shrink-0" />
+                <span className="text-xs font-semibold text-rose-700 dark:text-rose-200 truncate">
+                  {voiceTranscript || "Listening... speak e.g. \"Add 30 rupees in food expense\""}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => stopVoiceRecording(true)}
+                className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-white dark:bg-slate-800 text-rose-600 border border-rose-200 dark:border-rose-800 shrink-0"
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+
           {/* Input Bar */}
           <div className="p-3 sm:p-4 border-t border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-900">
             <div className="flex items-end gap-2">
@@ -1159,13 +1495,20 @@ export default function ArthlyAIAssistantPage() {
               >
                 <ScanLine className="w-4 h-4" />
               </button>
-              <Link
-                href="/voice-entry"
-                title="Voice Expense Entry"
-                className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 hover:text-brand-600 shrink-0 transition"
+              <button
+                type="button"
+                disabled={limitReached || sending}
+                onClick={handleToggleVoiceRecording}
+                title={isRecordingVoice ? "Stop & send voice" : "Speak transaction or question"}
+                aria-label={isRecordingVoice ? "Stop recording" : "Start voice entry"}
+                className={`p-2.5 rounded-xl border shrink-0 transition disabled:opacity-50 ${
+                  isRecordingVoice
+                    ? "bg-rose-600 border-rose-600 text-white animate-pulse"
+                    : "border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 hover:text-brand-600"
+                }`}
               >
-                <Mic className="w-4 h-4" />
-              </Link>
+                {isRecordingVoice ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+              </button>
 
               <textarea
                 ref={inputRef}

@@ -44,6 +44,7 @@ import {
 
 const ACCESS_KEY = "met_access_token";
 const REFRESH_KEY = "met_refresh_token";
+const CACHED_USER_KEY = "met_cached_user";
 const API_URL_KEY = "met_custom_api_url";
 
 const DEFAULT_API_BASE =
@@ -88,9 +89,27 @@ export async function storeTokens(access: string, refresh: string) {
   await SecureStore.setItemAsync(REFRESH_KEY, refresh);
 }
 
+export async function storeCachedUser(user: User) {
+  try {
+    await SecureStore.setItemAsync(CACHED_USER_KEY, JSON.stringify(user));
+  } catch {
+    // ignore storage limits
+  }
+}
+
+export async function getCachedUser(): Promise<User | null> {
+  try {
+    const raw = await SecureStore.getItemAsync(CACHED_USER_KEY);
+    return raw ? (JSON.parse(raw) as User) : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function clearTokens() {
   await SecureStore.deleteItemAsync(ACCESS_KEY);
   await SecureStore.deleteItemAsync(REFRESH_KEY);
+  await SecureStore.deleteItemAsync(CACHED_USER_KEY);
 }
 
 export class ApiError extends Error {
@@ -101,26 +120,42 @@ export class ApiError extends Error {
   }
 }
 
-async function tryRefreshToken(): Promise<boolean> {
-  const refreshToken = await getRefreshToken();
-  if (!refreshToken) return false;
-  try {
-    const base = await getApiBaseUrl();
-    const res = await fetch(`${base}/auth/refresh`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ refresh_token: refreshToken }),
-    });
-    if (!res.ok) {
-      await clearTokens();
-      return false;
+let refreshPromise: Promise<"ok" | "invalid" | "transient"> | null = null;
+
+async function tryRefreshToken(): Promise<"ok" | "invalid" | "transient"> {
+  if (refreshPromise) return refreshPromise;
+  refreshPromise = (async () => {
+    const refreshToken = await getRefreshToken();
+    if (!refreshToken) return "invalid";
+    try {
+      const base = await getApiBaseUrl();
+      const res = await fetch(`${base}/auth/refresh`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refresh_token: refreshToken }),
+      });
+      if (res.status === 401 || res.status === 403) {
+        await clearTokens();
+        return "invalid";
+      }
+      if (!res.ok) {
+        // Never log out user on transient 429 / 502 / 503 / 504 server responses
+        return "transient";
+      }
+      const data: TokenResponse = await res.json();
+      await storeTokens(data.access_token, data.refresh_token);
+      if (data.user) {
+        await storeCachedUser(data.user);
+      }
+      return "ok";
+    } catch {
+      // Never log out user on offline / network timeout
+      return "transient";
+    } finally {
+      refreshPromise = null;
     }
-    const data: TokenResponse = await res.json();
-    await storeTokens(data.access_token, data.refresh_token);
-    return true;
-  } catch {
-    return false;
-  }
+  })();
+  return refreshPromise;
 }
 
 async function request<T>(
@@ -151,8 +186,14 @@ async function request<T>(
 
   if (res.status === 401 && retryOn401 && (await getRefreshToken())) {
     const refreshed = await tryRefreshToken();
-    if (refreshed) {
+    if (refreshed === "ok") {
       return request<T>(path, options, false);
+    }
+    if (refreshed === "transient") {
+      throw new ApiError(
+        "Server is waking up or unreachable. Your login session is preserved — please try again.",
+        503
+      );
     }
   }
 
@@ -208,7 +249,7 @@ async function downloadAndShareReport(path: string, fallbackName: string) {
     headers: token ? { Authorization: `Bearer ${token}` } : {},
   });
 
-  if (result.status === 401 && (await tryRefreshToken())) {
+  if (result.status === 401 && (await tryRefreshToken()) === "ok") {
     token = await getAccessToken();
     result = await FileSystem.downloadAsync(`${base}${path}`, targetUri, {
       headers: token ? { Authorization: `Bearer ${token}` } : {},

@@ -18,9 +18,25 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { ApiError, mobileApi } from "@/lib/api";
+import { AiComparisonCard, MobileComparisonData } from "@/components/ai/AiComparisonCard";
+import { useAuth } from "@/lib/auth-context";
+import { formatCurrency, getTodayIso } from "@/lib/format";
 import { speakText, stopSpeaking } from "@/lib/tts";
 import { AppThemeColors, useTheme } from "@/lib/theme-context";
-import { AIChatLanguage, AIConversation, AIMessage } from "@/types";
+import { AIChatLanguage, AIConversation, AIMessage, TransactionType } from "@/types";
+
+interface MobileTransactionDraft {
+  title: string;
+  amount: number;
+  transaction_type: TransactionType;
+  category_id: string | null;
+  category_name: string;
+  merchant_name?: string | null;
+  transaction_date: string;
+  payment_mode?: string | null;
+  notes?: string | null;
+  idempotency_key: string;
+}
 
 const MAX_QUESTIONS = 15;
 const LIMIT_BANNER_TEXT =
@@ -56,6 +72,7 @@ function formatActivity(iso: string): string {
 
 export default function MobileAIAssistantScreen() {
   const router = useRouter();
+  const { currencySymbol } = useAuth();
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
@@ -77,6 +94,13 @@ export default function MobileAIAssistantScreen() {
   // Native Text-to-Speech (expo-speech) state
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [autoSpeak, setAutoSpeak] = useState(false);
+
+  // Inline Voice Transaction Entry + Draft Confirmation Card state
+  const [voiceBarVisible, setVoiceBarVisible] = useState(false);
+  const [voiceText, setVoiceText] = useState("");
+  const [draftStatus, setDraftStatus] = useState<Record<string, "saved" | "cancelled">>({});
+  const [confirmingDraftKey, setConfirmingDraftKey] = useState<string | null>(null);
+  const draftLockRef = useRef<Set<string>>(new Set());
 
   const listRef = useRef<FlatList<AIMessage>>(null);
 
@@ -290,10 +314,69 @@ export default function MobileAIAssistantScreen() {
     [activeConv, autoSpeak, input, limitReached, refreshHistory, selectedLang]
   );
 
+  const handleConfirmDraft = useCallback(
+    async (draft: MobileTransactionDraft) => {
+      if (draftLockRef.current.has(draft.idempotency_key)) return;
+      if (draftStatus[draft.idempotency_key]) return;
+      draftLockRef.current.add(draft.idempotency_key);
+      setConfirmingDraftKey(draft.idempotency_key);
+      try {
+        let catId = draft.category_id;
+        if (!catId) {
+          const cats = await mobileApi.listCategories(draft.transaction_type);
+          const match =
+            cats.find((c) => c.name.toLowerCase() === draft.category_name.toLowerCase()) ||
+            cats.find((c) => c.name.toLowerCase().includes("other")) ||
+            cats[0];
+          if (!match) {
+            throw new Error("No matching category found.");
+          }
+          catId = match.id;
+        }
+        const saved = await mobileApi.createTransaction({
+          transaction_type: draft.transaction_type,
+          title: draft.title,
+          amount: Number(draft.amount),
+          category_id: catId,
+          payment_mode: draft.transaction_type === "EXPENSE" ? draft.payment_mode || "Cash" : null,
+          transaction_date: draft.transaction_date || getTodayIso(),
+          notes: draft.notes || null,
+        });
+        setDraftStatus((prev) => ({ ...prev, [draft.idempotency_key]: "saved" }));
+        Alert.alert(
+          "Saved",
+          `Added "${saved.title}" (${formatCurrency(saved.amount, currencySymbol)}) under ${saved.category_name}.`
+        );
+      } catch (err) {
+        draftLockRef.current.delete(draft.idempotency_key);
+        Alert.alert(
+          "Save Failed",
+          err instanceof ApiError ? err.message : "Could not save transaction."
+        );
+      } finally {
+        setConfirmingDraftKey(null);
+      }
+    },
+    [currencySymbol, draftStatus]
+  );
+
+  const handleCancelDraft = useCallback((key: string) => {
+    setDraftStatus((prev) => ({ ...prev, [key]: "cancelled" }));
+  }, []);
+
   const renderMessage = useCallback(
     ({ item }: { item: AIMessage }) => {
       const isUser = item.role === "user";
       const isSpeaking = speakingId === item.id;
+      const comparison = !isUser
+        ? (item.metadata_json?.comparison as MobileComparisonData | undefined)
+        : undefined;
+      const draft = !isUser
+        ? (item.metadata_json?.transaction_draft as MobileTransactionDraft | undefined)
+        : undefined;
+      const dState = draft ? draftStatus[draft.idempotency_key] : undefined;
+      const isDraftSaving = draft ? confirmingDraftKey === draft.idempotency_key : false;
+
       return (
         <View
           style={[
@@ -310,6 +393,7 @@ export default function MobileAIAssistantScreen() {
             style={[
               styles.bubble,
               isUser ? styles.bubbleUser : styles.bubbleAssistant,
+              (comparison || draft) ? { maxWidth: "89%", width: "89%" } : null,
             ]}
           >
             {!isUser && (
@@ -353,6 +437,96 @@ export default function MobileAIAssistantScreen() {
             >
               {item.content}
             </Text>
+
+            {comparison && (
+              <AiComparisonCard data={comparison} currencySymbol={currencySymbol} />
+            )}
+
+            {draft && (
+              <View style={styles.draftCard}>
+                <View style={styles.draftHeader}>
+                  <Text style={styles.draftTitle}>Transaction Preview</Text>
+                  <View
+                    style={[
+                      styles.draftTypePill,
+                      draft.transaction_type === "INCOME"
+                        ? { backgroundColor: colors.sage + "22" }
+                        : { backgroundColor: colors.brandSoft },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.draftTypeText,
+                        draft.transaction_type === "INCOME"
+                          ? { color: colors.sage }
+                          : { color: colors.brand },
+                      ]}
+                    >
+                      {draft.transaction_type}
+                    </Text>
+                  </View>
+                </View>
+
+                <View style={styles.draftGrid}>
+                  <View style={styles.draftCell}>
+                    <Text style={styles.draftLabel}>Amount</Text>
+                    <Text style={styles.draftValueBold}>
+                      {formatCurrency(draft.amount, currencySymbol)}
+                    </Text>
+                  </View>
+                  <View style={styles.draftCell}>
+                    <Text style={styles.draftLabel}>Category</Text>
+                    <Text style={styles.draftValue} numberOfLines={1}>
+                      {draft.category_name}
+                    </Text>
+                  </View>
+                  <View style={styles.draftCell}>
+                    <Text style={styles.draftLabel}>Title / Merchant</Text>
+                    <Text style={styles.draftValue} numberOfLines={1}>
+                      {draft.title}
+                    </Text>
+                  </View>
+                  <View style={styles.draftCell}>
+                    <Text style={styles.draftLabel}>Date</Text>
+                    <Text style={styles.draftValue}>
+                      {draft.transaction_date === getTodayIso()
+                        ? "Today"
+                        : draft.transaction_date}
+                    </Text>
+                  </View>
+                </View>
+
+                {dState === "saved" ? (
+                  <View style={styles.draftSavedBox}>
+                    <Ionicons name="checkmark-circle" size={16} color={colors.sage} />
+                    <Text style={styles.draftSavedText}>Added to your Arthly ledger!</Text>
+                  </View>
+                ) : dState === "cancelled" ? (
+                  <Text style={styles.draftCancelledText}>Cancelled — not saved.</Text>
+                ) : (
+                  <View style={styles.draftBtnRow}>
+                    <TouchableOpacity
+                      disabled={isDraftSaving}
+                      onPress={() => handleConfirmDraft(draft)}
+                      style={[styles.draftConfirmBtn, isDraftSaving && { opacity: 0.6 }]}
+                    >
+                      <Ionicons name="checkmark-circle-outline" size={15} color="#fff" />
+                      <Text style={styles.draftConfirmText}>
+                        {isDraftSaving ? "Adding..." : "Confirm & Add"}
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      disabled={isDraftSaving}
+                      onPress={() => handleCancelDraft(draft.idempotency_key)}
+                      style={styles.draftCancelBtn}
+                    >
+                      <Text style={styles.draftCancelText}>Cancel</Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+              </View>
+            )}
+
             <Text
               style={[
                 styles.msgMeta,
@@ -366,7 +540,22 @@ export default function MobileAIAssistantScreen() {
         </View>
       );
     },
-    [colors.brand, colors.rose, colors.textLight, handleCopy, handleToggleSpeak, speakingId, styles]
+    [
+      colors.brand,
+      colors.brandSoft,
+      colors.rose,
+      colors.sage,
+      colors.textLight,
+      confirmingDraftKey,
+      currencySymbol,
+      draftStatus,
+      handleCancelDraft,
+      handleConfirmDraft,
+      handleCopy,
+      handleToggleSpeak,
+      speakingId,
+      styles,
+    ]
   );
 
   return (
@@ -528,6 +717,54 @@ export default function MobileAIAssistantScreen() {
           </View>
         )}
 
+        {/* Inline Voice Entry Composer (tap keyboard mic to dictate in EN / GU / HI) */}
+        {voiceBarVisible && (
+          <View style={styles.voiceSheet}>
+            <View style={styles.voiceSheetHeader}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                <Ionicons name="mic" size={16} color={colors.rose} />
+                <Text style={styles.voiceSheetTitle}>Voice Transaction Entry</Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => {
+                  setVoiceBarVisible(false);
+                  setVoiceText("");
+                }}
+              >
+                <Text style={styles.voiceCancelLink}>Cancel</Text>
+              </TouchableOpacity>
+            </View>
+            <Text style={styles.voiceHint}>
+              Tap your keyboard mic and speak naturally — e.g. &quot;Add 30 rupees in food expense&quot; or &quot;મેં આજે 100 રૂપિયા ખાવામાં ખર્ચ્યા&quot;.
+            </Text>
+            <TextInput
+              style={styles.voiceInput}
+              value={voiceText}
+              onChangeText={setVoiceText}
+              autoFocus
+              placeholder="Dictate or type your transaction..."
+              placeholderTextColor={colors.textLight}
+              multiline
+            />
+            <TouchableOpacity
+              disabled={!voiceText.trim() || sending || limitReached}
+              onPress={() => {
+                const spoken = voiceText.trim();
+                setVoiceBarVisible(false);
+                setVoiceText("");
+                handleSend(spoken);
+              }}
+              style={[
+                styles.voiceSendBtn,
+                (!voiceText.trim() || sending || limitReached) && styles.btnDisabled,
+              ]}
+            >
+              <Ionicons name="sparkles" size={15} color="#fff" />
+              <Text style={styles.voiceSendText}>Prepare Transaction Preview</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+
         {/* Input Bar */}
         <View style={styles.inputBar}>
           <TouchableOpacity
@@ -537,10 +774,20 @@ export default function MobileAIAssistantScreen() {
             <Ionicons name="scan-outline" size={19} color={colors.brand} />
           </TouchableOpacity>
           <TouchableOpacity
-            onPress={() => router.push("/voice-entry")}
-            style={styles.scanBtn}
+            onPress={() => {
+              if (limitReached) {
+                setErrorMsg(LIMIT_BANNER_TEXT);
+                return;
+              }
+              setVoiceBarVisible((v) => !v);
+            }}
+            style={[styles.scanBtn, voiceBarVisible && styles.scanBtnActive]}
           >
-            <Ionicons name="mic-outline" size={19} color={colors.brand} />
+            <Ionicons
+              name={voiceBarVisible ? "mic" : "mic-outline"}
+              size={19}
+              color={voiceBarVisible ? "#fff" : colors.brand}
+            />
           </TouchableOpacity>
           <TextInput
             style={styles.input}
@@ -925,6 +1172,112 @@ const createStyles = (colors: AppThemeColors) =>
       alignItems: "center",
       justifyContent: "center",
     },
+    scanBtnActive: {
+      backgroundColor: colors.rose,
+      borderColor: colors.rose,
+    },
+    voiceSheet: {
+      marginHorizontal: 10,
+      marginBottom: 6,
+      backgroundColor: colors.surface,
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: colors.brand,
+      padding: 12,
+      gap: 8,
+    },
+    voiceSheetHeader: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+    },
+    voiceSheetTitle: { fontSize: 13, fontWeight: "800", color: colors.text },
+    voiceCancelLink: { fontSize: 12, fontWeight: "700", color: colors.rose },
+    voiceHint: { fontSize: 11, color: colors.textMuted, lineHeight: 15 },
+    voiceInput: {
+      minHeight: 54,
+      maxHeight: 96,
+      backgroundColor: colors.ivory,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 12,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      fontSize: 14,
+      color: colors.text,
+      textAlignVertical: "top",
+    },
+    voiceSendBtn: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 6,
+      backgroundColor: colors.brand,
+      borderRadius: 11,
+      paddingVertical: 10,
+    },
+    voiceSendText: { fontSize: 12, fontWeight: "700", color: "#fff" },
+    draftCard: {
+      marginTop: 10,
+      backgroundColor: colors.ivory,
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: colors.brand + "55",
+      padding: 11,
+      gap: 8,
+    },
+    draftHeader: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+    },
+    draftTitle: { fontSize: 12, fontWeight: "800", color: colors.text },
+    draftTypePill: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 99 },
+    draftTypeText: { fontSize: 9, fontWeight: "800", textTransform: "uppercase" },
+    draftGrid: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+    draftCell: {
+      width: "48%",
+      backgroundColor: colors.surface,
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: colors.border,
+      padding: 8,
+    },
+    draftLabel: { fontSize: 9, fontWeight: "700", color: colors.textLight },
+    draftValueBold: { fontSize: 14, fontWeight: "800", color: colors.text, marginTop: 1 },
+    draftValue: { fontSize: 11, fontWeight: "700", color: colors.text, marginTop: 1 },
+    draftBtnRow: { flexDirection: "row", gap: 8 },
+    draftConfirmBtn: {
+      flex: 1,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 5,
+      backgroundColor: colors.sage,
+      borderRadius: 10,
+      paddingVertical: 9,
+    },
+    draftConfirmText: { fontSize: 12, fontWeight: "800", color: "#fff" },
+    draftCancelBtn: {
+      paddingHorizontal: 14,
+      justifyContent: "center",
+      alignItems: "center",
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+    },
+    draftCancelText: { fontSize: 12, fontWeight: "700", color: colors.textMuted },
+    draftSavedBox: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 6,
+      backgroundColor: colors.sage + "18",
+      borderRadius: 10,
+      padding: 8,
+    },
+    draftSavedText: { fontSize: 11, fontWeight: "700", color: colors.sage },
+    draftCancelledText: { fontSize: 11, fontWeight: "600", color: colors.textLight },
     input: {
       flex: 1,
       maxHeight: 96,

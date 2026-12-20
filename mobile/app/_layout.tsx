@@ -13,9 +13,10 @@ import { ThemeProvider, useTheme } from "@/lib/theme-context";
 import {
   addNotificationResponseListener,
   addPushTokenRefreshListener,
+  ensureThreeDayReminderScheduled,
   registerForPushNotificationsAsync,
-  scheduleLocalDailyReminder,
 } from "@/lib/notifications";
+import { mobileApi } from "@/lib/api";
 import { checkAndDownloadUpdateSafely } from "@/lib/updates";
 import { COLORS } from "@/lib/format";
 
@@ -37,7 +38,11 @@ function RootNavigator() {
   useEffect(() => {
     if (!user) return;
     registerForPushNotificationsAsync().catch(() => {});
-    scheduleLocalDailyReminder(true).catch(() => {});
+    // Respect user preference; never reset an already-active 3-day schedule on app launch
+    mobileApi
+      .getNotificationPreferences()
+      .then((prefs) => ensureThreeDayReminderScheduled(prefs.reminders_enabled !== false))
+      .catch(() => ensureThreeDayReminderScheduled(true));
 
     const refreshSub = addPushTokenRefreshListener();
     const tapSub = addNotificationResponseListener((actionUrl) => {

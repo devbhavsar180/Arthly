@@ -264,15 +264,33 @@ export default function ScreenshotScanPage() {
                       {analysis.processing_time_ms != null ? ` · ${analysis.processing_time_ms} ms` : ""}
                     </p>
                   </div>
-                  <span
-                    className={`text-[11px] font-bold px-2.5 py-1 rounded-full ${
-                      analysis.requires_attention
-                        ? "bg-amber-50 text-amber-700"
-                        : "bg-sage-50 text-sage-700"
-                    }`}
-                  >
-                    {analysis.requires_attention ? "Needs Review" : "Ready"}
-                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {analysis.screenshot.payment_status &&
+                      analysis.screenshot.payment_status !== "UNKNOWN" && (
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase ${
+                            analysis.screenshot.payment_status === "FAILED"
+                              ? "bg-rose-100 text-rose-700"
+                              : analysis.screenshot.payment_status === "PENDING"
+                              ? "bg-amber-100 text-amber-800"
+                              : analysis.screenshot.payment_status === "REFUNDED"
+                              ? "bg-blue-100 text-blue-700"
+                              : "bg-emerald-100 text-emerald-700"
+                          }`}
+                        >
+                          {analysis.screenshot.payment_status}
+                        </span>
+                      )}
+                    <span
+                      className={`text-[11px] font-bold px-2.5 py-1 rounded-full ${
+                        analysis.requires_attention
+                          ? "bg-amber-50 text-amber-700"
+                          : "bg-sage-50 text-sage-700"
+                      }`}
+                    >
+                      {analysis.requires_attention ? "Needs Review" : "Ready"}
+                    </span>
+                  </div>
                 </div>
 
                 {analysis.confirmation_message && (

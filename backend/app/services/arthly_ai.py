@@ -1,7 +1,8 @@
 import calendar
 import difflib
 import re
-from datetime import date, timedelta
+import uuid
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -12,6 +13,7 @@ from app.models.category import Category
 from app.models.finance_plus import Budget, SavingsGoal
 from app.models.transaction import Transaction
 from app.services.screenshot_ocr import MERCHANT_RULES, _FUZZY_KEYS, _FUZZY_MERCHANT_MAP
+from app.services.voice_parser import VoiceParserService
 
 # Constants
 MAX_CONVERSATIONS_PER_USER = 10
@@ -398,6 +400,52 @@ def _detect_category_in_query(text: str, user_category_names: list[str]) -> str 
     return None
 
 
+def _is_add_transaction_intent(text: str) -> bool:
+    """Return True when the user is clearly asking to record/log/add a transaction."""
+    raw = (text or "").strip()
+    low = raw.lower()
+    if not raw:
+        return False
+
+    # Never confuse questions / analytics queries with transaction creation
+    if any(
+        p in low
+        for p in (
+            "how much", "how many", "what is", "what was", "what are", "which category",
+            "where is my", "where did", "compare", "comparison", "difference between",
+            "show my", "list my", "transaction history", "recent transactions",
+            "total expense", "total income", "total spent", "monthly expense",
+            "category-wise", "category wise", "breakdown", "highest", "lowest",
+            "ketlo", "ketla", "ketli", "kitna", "kitne", "kitni", "batavo", "batao",
+            "કેટલો", "કેટલા", "કેટલી", "કઈ કેટેગરી", "कितना", "कितने", "कितनी", "कौन सी",
+        )
+    ):
+        return False
+    if raw.endswith("?"):
+        return False
+
+    # Explicit English command verbs
+    if re.search(r"^(?:please\s+)?(?:add|log|record|enter|save|create|insert|register|spent|paid|bought|received|earned|got)\b", low):
+        return True
+    if re.search(r"\b(?:i\s+spent|i\s+paid|i\s+bought|i\s+received|i\s+earned|i\s+got|add\s+an?\s+(?:expense|income)|add\s+\d+|log\s+\d+|record\s+\d+)\b", low):
+        return True
+    # Gujarati & Hindi transaction logging verbs (script + transliteration)
+    if any(
+        tok in raw
+        for tok in (
+            "ખર્ચ્યા", "ખર્ચ્યો", "ખર્ચ્યું", "આપ્યા", "ભરાવ્યું", "ભર્યું", "ચૂકવ્યું",
+            "ઉમેરો", "એડ કરો", "મળ્યા", "મળ્યો", "મળ્યું",
+            "खर्च किए", "खर्च किया", "खर्च हुए", "जोड़ो", "जोड़ें", "ऐड करो",
+            "मिले", "मिला", "मिली", "दिए", "दिया", "भरा",
+        )
+    ):
+        return True
+    if re.search(r"\b(?:kharchya|kharchyo|kharch\s+kiya|kharch\s+kiye|aapya|bharavyu|chukavyu|umero|malya|malyo|mila|mile|diye)\b", low):
+        return True
+
+    return False
+
+
 def detect_intent(text: str, user_category_names: list[str]) -> str:
     """Deterministic intent classification for Arthly AI financial assistant."""
     low = (text or "").lower().strip()
@@ -409,6 +457,10 @@ def detect_intent(text: str, user_category_names: list[str]) -> str:
     for pat in unsupported_patterns:
         if re.search(pat, low):
             return "unsupported"
+
+    # Voice / Text transaction entry intent (ALWAYS returns confirmation draft, NEVER auto-saves!)
+    if _is_add_transaction_intent(text):
+        return "add_transaction"
 
     # Greeting / Help
     if re.fullmatch(r"(?:hi|hello|hey|namaste|kem\s*cho|good\s*(?:morning|afternoon|evening)|help|start|menu)[!.\s]*", low):
@@ -656,6 +708,81 @@ class ArthlyAIService:
         }
 
     @staticmethod
+    def _sql_daily_expenses_by_day(
+        db: Session, user_id: str, start: date, end: date
+    ) -> dict[int, float]:
+        """Aggregate daily expense totals keyed by day-of-month (1..31) via SQL."""
+        rows = (
+            db.query(
+                Transaction.transaction_date,
+                func.coalesce(func.sum(Transaction.amount), 0).label("total"),
+            )
+            .filter(
+                Transaction.user_id == user_id,
+                Transaction.transaction_type == "EXPENSE",
+                Transaction.transaction_date >= start,
+                Transaction.transaction_date <= end,
+            )
+            .group_by(Transaction.transaction_date)
+            .all()
+        )
+        return {r.transaction_date.day: round(float(Decimal(str(r.total))), 2) for r in rows}
+
+    @staticmethod
+    def _resolve_user_category(
+        db: Session, user_id: str, tx_type: str, requested_name: str
+    ) -> tuple[str | None, str]:
+        """Match parsed category strictly against the user's existing Category rows."""
+        user_cats = (
+            db.query(Category)
+            .filter(Category.user_id == user_id, Category.type == tx_type)
+            .all()
+        )
+        if not user_cats:
+            return None, requested_name
+
+        by_lower = {c.name.strip().lower(): c for c in user_cats}
+        req_low = (requested_name or "").strip().lower()
+
+        # Exact match first
+        if req_low in by_lower:
+            c = by_lower[req_low]
+            return c.id, c.name
+
+        # Canonical synonym lookup
+        synonym_groups = [
+            ["groceries", "grocery", "kirana", "vegetables", "ration", "supermarket"],
+            ["food", "dining", "restaurant", "meals", "breakfast", "lunch", "dinner"],
+            ["travel", "transportation", "transport", "cab", "petrol", "fuel", "commute"],
+            ["healthcare", "medical", "medicine", "doctor", "hospital", "health"],
+            ["bills", "electricity", "internet", "mobile recharge", "utilities", "recharge"],
+            ["monthly salary", "salary", "wages", "paycheck"],
+            ["freelancing", "freelance", "consulting"],
+            ["business income", "business"],
+            ["other income", "other", "others", "miscellaneous"],
+        ]
+        for group in synonym_groups:
+            if req_low in group:
+                for candidate in group:
+                    if candidate in by_lower:
+                        c = by_lower[candidate]
+                        return c.id, c.name
+
+        # Substring fallback
+        for low_name, cat in by_lower.items():
+            if req_low and (req_low in low_name or low_name in req_low):
+                return cat.id, cat.name
+
+        # Fallback to Other / Other Income (always report actual category name!)
+        for fallback in ("other", "others", "other income"):
+            if fallback in by_lower:
+                c = by_lower[fallback]
+                return c.id, c.name
+
+        first = user_cats[0]
+        return first.id, first.name
+
+    @staticmethod
     def _has_any_transactions(db: Session, user_id: str) -> bool:
         return (
             db.query(Transaction.id)
@@ -697,6 +824,88 @@ class ArthlyAIService:
 
         has_any = cls._has_any_transactions(db, user_id)
         meta: dict[str, Any] = {"intent": intent, "language": lang, "period": period, "start_date": start.isoformat(), "end_date": end.isoformat()}
+
+        # --- Voice / Text Add Transaction (NEVER auto-saves; always returns Confirmation Preview!) ---
+        if intent == "add_transaction":
+            parsed = VoiceParserService.parse_speech_text(question, preferred_language=lang)
+            cand = parsed["transactions"][0] if parsed.get("transactions") else None
+            amt = cand.get("amount") if cand else None
+
+            if not cand or amt is None or float(amt) <= 0:
+                if lang == "gu":
+                    reply = "આ ટ્રાન્ઝેક્શન ઉમેરવા માટે રકમ સ્પષ્ટ નથી મળી. કૃપા કરીને રકમ અને કેટેગરી સાથે ફરી જણાવો — ઉદાહરણ: \"આજે 100 રૂપિયા ખાવામાં ખર્ચ્યા\"."
+                elif lang == "hi":
+                    reply = "यह लेनदेन जोड़ने के लिए राशि स्पष्ट नहीं मिली। कृपया राशि और श्रेणी के साथ दोबारा बताएं — उदाहरण: \"आज 250 रुपये सब्जी पर खर्च किए\"."
+                else:
+                    reply = "I couldn't clearly detect the amount for this transaction. Please include the amount and category — for example: \"Add 30 rupees in food expense\" or \"Add 5000 rupees salary income\"."
+                meta["missing_fields"] = ["amount"]
+                return {"content": reply, "language": lang, "intent": intent, "metadata": meta}
+
+            tx_type = (cand.get("transaction_type") or "EXPENSE").upper()
+            if tx_type not in ("EXPENSE", "INCOME"):
+                tx_type = "EXPENSE"
+            # Override from explicit words like "income" / "salary" / "expense"
+            q_low = question.lower()
+            if re.search(r"\b(?:income|salary|received|earned|credited)\b", q_low) and not re.search(r"\bexpense\b", q_low):
+                tx_type = "INCOME"
+            elif re.search(r"\b(?:expense|spent|paid|bought)\b", q_low) and not re.search(r"\bincome\b", q_low):
+                tx_type = "EXPENSE"
+
+            cat_id, resolved_cat_name = cls._resolve_user_category(
+                db, user_id, tx_type, cand.get("category_name") or ("Other Income" if tx_type == "INCOME" else "Other")
+            )
+            merchant_name = cand.get("merchant_name")
+            title = (merchant_name or cand.get("title") or resolved_cat_name).strip()
+            tx_date_str = cand.get("transaction_date") or today.isoformat()
+            payment_mode = cand.get("payment_mode") if tx_type == "EXPENSE" else None
+            amt_val = round(float(amt), 2)
+
+            draft = {
+                "title": title[:120],
+                "amount": amt_val,
+                "transaction_type": tx_type,
+                "category_id": cat_id,
+                "category_name": resolved_cat_name,
+                "merchant_name": merchant_name,
+                "transaction_date": tx_date_str,
+                "payment_mode": payment_mode,
+                "notes": f"Added via Arthly AI: {question.strip()[:200]}",
+                "status": "PENDING_CONFIRMATION",
+                "idempotency_key": uuid.uuid4().hex,
+            }
+            meta["transaction_draft"] = draft
+
+            date_disp = "Today" if tx_date_str == today.isoformat() else tx_date_str
+            type_disp = "Income" if tx_type == "INCOME" else "Expense"
+            if lang == "gu":
+                type_gu = "આવક" if tx_type == "INCOME" else "ખર્ચ"
+                reply = (
+                    f"ટ્રાન્ઝેક્શન પૂર્વાવલોકન તૈયાર છે:\n"
+                    f"• પ્રકાર: {type_gu}\n"
+                    f"• રકમ: {_fmt_inr(amt_val, currency_symbol)}\n"
+                    f"• કેટેગરી: {resolved_cat_name}\n"
+                    f"• તારીખ: {date_disp}\n\n"
+                    f"કૃપા કરીને નીચે Confirm & Add દબાવીને સાચવો."
+                )
+            elif lang == "hi":
+                type_hi = "आय" if tx_type == "INCOME" else "खर्च"
+                reply = (
+                    f"लेनदेन पूर्वावलोकन तैयार है:\n"
+                    f"• प्रकार: {type_hi}\n"
+                    f"• राशि: {_fmt_inr(amt_val, currency_symbol)}\n"
+                    f"• श्रेणी: {resolved_cat_name}\n"
+                    f"• तारीख: {date_disp}\n\n"
+                    f"कृपया नीचे Confirm & Add दबाकर सेव करें।"
+                )
+            else:
+                reply = (
+                    f"I prepared this transaction for you — please review and confirm before I save it:\n"
+                    f"• Type: {type_disp}\n"
+                    f"• Amount: {_fmt_inr(amt_val, currency_symbol)}\n"
+                    f"• Category: {resolved_cat_name}\n"
+                    f"• Date: {date_disp}"
+                )
+            return {"content": reply, "language": lang, "intent": intent, "metadata": meta}
 
         # --- Greeting / Help ---
         if intent == "greeting":
@@ -749,13 +958,13 @@ class ArthlyAIService:
                 reply = "I can only answer questions backed by your Arthly financial data—such as expenses, income, savings, balance, categories, merchant spending, monthly comparisons, budgets, goals, and transaction history."
             return {"content": reply, "language": lang, "intent": intent, "metadata": meta}
 
-        # --- Compare Months ---
+        # --- Compare Months (Rich SQL-backed Graphical Comparison) ---
         if intent == "compare_months":
             months = _extract_months_mentioned(question, today)
             if len(months) >= 2:
                 (y1, m1), (y2, m2) = months[0], months[1]
             else:
-                # Default: compare current month vs previous month
+                # Default: compare previous month vs current month
                 y2, m2 = today.year, today.month
                 y1, m1 = _prev_month(y2, m2)
 
@@ -765,41 +974,107 @@ class ArthlyAIService:
             t2 = cls._sql_period_totals(db, user_id, s2, e2)
             l1 = _period_label(s1, e1, lang=lang)
             l2 = _period_label(s2, e2, lang=lang)
+            sl1 = f"{calendar.month_abbr[m1]} {y1}"
+            sl2 = f"{calendar.month_abbr[m2]} {y2}"
+
+            last_day_m1 = calendar.monthrange(y1, m1)[1]
+            last_day_m2 = calendar.monthrange(y2, m2)[1]
+            is_mtd = (
+                (y2 == today.year and m2 == today.month and today.day < last_day_m2)
+                or (y1 == today.year and m1 == today.month and today.day < last_day_m1)
+            )
 
             exp_diff = round(t2["expenses"] - t1["expenses"], 2)
+            pct_val: float | None = None
             pct_str = ""
             if t1["expenses"] > 0:
-                pct = ((t2["expenses"] - t1["expenses"]) / t1["expenses"]) * 100
-                pct_str = f" ({pct:+.1f}%)"
+                pct_val = round(((t2["expenses"] - t1["expenses"]) / t1["expenses"]) * 100, 1)
+                pct_str = f" ({pct_val:+.1f}%)"
+            direction = "increase" if exp_diff > 0 else ("decrease" if exp_diff < 0 else "same")
 
-            meta["comparison"] = {"month_1": {"label": l1, **t1}, "month_2": {"label": l2, **t2}, "expense_diff": exp_diff}
+            # SQL category-wise breakdown for BOTH months
+            cats1 = cls._sql_category_breakdown(db, user_id, s1, e1)
+            cats2 = cls._sql_category_breakdown(db, user_id, s2, e2)
+            c1_map = {c["category"]: c for c in cats1}
+            c2_map = {c["category"]: c for c in cats2}
+            all_cat_names = sorted(
+                set(c1_map.keys()) | set(c2_map.keys()),
+                key=lambda name: (c2_map.get(name, {}).get("amount", 0.0) + c1_map.get(name, {}).get("amount", 0.0)),
+                reverse=True,
+            )
+            category_comparison = []
+            for cname in all_cat_names:
+                p_amt = float(c1_map.get(cname, {}).get("amount", 0.0))
+                c_amt = float(c2_map.get(cname, {}).get("amount", 0.0))
+                c_diff = round(c_amt - p_amt, 2)
+                c_pct = round(((c_amt - p_amt) / p_amt) * 100, 1) if p_amt > 0 else None
+                category_comparison.append(
+                    {
+                        "category": cname,
+                        "prev_amount": round(p_amt, 2),
+                        "curr_amount": round(c_amt, 2),
+                        "diff": c_diff,
+                        "pct_change": c_pct,
+                    }
+                )
+
+            highest_category = cats2[0] if cats2 else (cats1[0] if cats1 else None)
+            lowest_category = cats2[-1] if cats2 else (cats1[-1] if cats1 else None)
+
+            # SQL daily trend series for line chart
+            daily1 = cls._sql_daily_expenses_by_day(db, user_id, s1, e1)
+            daily2 = cls._sql_daily_expenses_by_day(db, user_id, s2, e2)
+            max_day = max(last_day_m1, last_day_m2)
+            daily_trend_series = [
+                {
+                    "day": d,
+                    "prev_expense": daily1.get(d, 0.0),
+                    "curr_expense": daily2.get(d, 0.0),
+                }
+                for d in range(1, max_day + 1)
+            ]
+
+            meta["comparison"] = {
+                "month_1": {"label": l1, "short_label": sl1, "year": y1, "month": m1, **t1},
+                "month_2": {"label": l2, "short_label": sl2, "year": y2, "month": m2, **t2},
+                "is_month_to_date": is_mtd,
+                "expense_diff": exp_diff,
+                "expense_pct_change": pct_val,
+                "direction": direction,
+                "highest_category": highest_category,
+                "lowest_category": lowest_category,
+                "monthly_bar_series": [
+                    {"label": sl1, "expenses": t1["expenses"], "income": t1["income"], "savings": t1["savings"]},
+                    {"label": sl2, "expenses": t2["expenses"], "income": t2["income"], "savings": t2["savings"]},
+                ],
+                "category_comparison": category_comparison,
+                "daily_trend_series": daily_trend_series,
+            }
 
             if t1["total_count"] == 0 and t2["total_count"] == 0:
                 return {"content": cls._msg_no_data(lang, f"{l1} & {l2}", has_any), "language": lang, "intent": intent, "metadata": meta}
 
+            mtd_tag_en = " (Month-to-Date)" if is_mtd else ""
+            mtd_tag_gu = " (ચાલુ મહિના સુધી)" if is_mtd else ""
+            mtd_tag_hi = " (माह-दर-तिथि)" if is_mtd else ""
             if lang == "gu":
                 trend = "વધારે" if exp_diff > 0 else ("ઓછો" if exp_diff < 0 else "સમાન")
                 reply = (
-                    f"{l1} અને {l2} ની સરખામણી:\n"
-                    f"• {l1}: ખર્ચ {_fmt_inr(t1['expenses'], currency_symbol)} | આવક {_fmt_inr(t1['income'], currency_symbol)} | બચત {_fmt_inr(t1['savings'], currency_symbol)}\n"
-                    f"• {l2}: ખર્ચ {_fmt_inr(t2['expenses'], currency_symbol)} | આવક {_fmt_inr(t2['income'], currency_symbol)} | બચત {_fmt_inr(t2['savings'], currency_symbol)}\n"
-                    f"તફાવત: {l2} નો ખર્ચ {l1} કરતાં {_fmt_inr(abs(exp_diff), currency_symbol)}{pct_str} {trend} છે."
+                    f"{l1} vs {l2}{mtd_tag_gu}: {l2} નો ખર્ચ {_fmt_inr(t2['expenses'], currency_symbol)} "
+                    f"({l1}: {_fmt_inr(t1['expenses'], currency_symbol)}) — {_fmt_inr(abs(exp_diff), currency_symbol)}{pct_str} {trend}."
                 )
             elif lang == "hi":
                 trend = "ज़्यादा" if exp_diff > 0 else ("कम" if exp_diff < 0 else "बराबर")
                 reply = (
-                    f"{l1} और {l2} की तुलना:\n"
-                    f"• {l1}: खर्च {_fmt_inr(t1['expenses'], currency_symbol)} | आय {_fmt_inr(t1['income'], currency_symbol)} | बचत {_fmt_inr(t1['savings'], currency_symbol)}\n"
-                    f"• {l2}: खर्च {_fmt_inr(t2['expenses'], currency_symbol)} | आय {_fmt_inr(t2['income'], currency_symbol)} | बचत {_fmt_inr(t2['savings'], currency_symbol)}\n"
-                    f"अंतर: {l2} का खर्च {l1} की तुलना में {_fmt_inr(abs(exp_diff), currency_symbol)}{pct_str} {trend} है।"
+                    f"{l1} बनाम {l2}{mtd_tag_hi}: {l2} का खर्च {_fmt_inr(t2['expenses'], currency_symbol)} "
+                    f"({l1}: {_fmt_inr(t1['expenses'], currency_symbol)}) — {_fmt_inr(abs(exp_diff), currency_symbol)}{pct_str} {trend}।"
                 )
             else:
-                direction = "higher" if exp_diff > 0 else ("lower" if exp_diff < 0 else "the same")
+                direction_word = "more" if exp_diff > 0 else ("less" if exp_diff < 0 else "the same")
                 reply = (
-                    f"Comparison: {l1} vs {l2}\n"
-                    f"• {l1}: Expenses {_fmt_inr(t1['expenses'], currency_symbol)} | Income {_fmt_inr(t1['income'], currency_symbol)} | Savings {_fmt_inr(t1['savings'], currency_symbol)}\n"
-                    f"• {l2}: Expenses {_fmt_inr(t2['expenses'], currency_symbol)} | Income {_fmt_inr(t2['income'], currency_symbol)} | Savings {_fmt_inr(t2['savings'], currency_symbol)}\n"
-                    f"Expense difference: {l2} is {_fmt_inr(abs(exp_diff), currency_symbol)}{pct_str} {direction} than {l1}."
+                    f"Monthly Expense Comparison{mtd_tag_en}: {l1} ({_fmt_inr(t1['expenses'], currency_symbol)}) "
+                    f"vs {l2} ({_fmt_inr(t2['expenses'], currency_symbol)}). "
+                    f"Difference: {_fmt_inr(abs(exp_diff), currency_symbol)} {direction_word}{pct_str}."
                 )
             return {"content": reply, "language": lang, "intent": intent, "metadata": meta}
 

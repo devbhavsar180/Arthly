@@ -223,10 +223,27 @@ export default function ScreenshotImportScreen() {
                 Review Extracted ({analysis.screenshot.payment_app || "UPI"}
                 {analysis.screenshot.extracted_time ? ` · ${analysis.screenshot.extracted_time}` : ""})
               </Text>
-              <Text style={styles.confBadge}>
-                {(analysis.screenshot.confidence_score * 100).toFixed(0)}%
-                {analysis.processing_time_ms != null ? ` · ${analysis.processing_time_ms}ms` : ""}
-              </Text>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                {analysis.screenshot.payment_status &&
+                  analysis.screenshot.payment_status !== "UNKNOWN" && (
+                    <Text
+                      style={[
+                        styles.confBadge,
+                        analysis.screenshot.payment_status === "FAILED"
+                          ? { backgroundColor: "#FEE2E2", color: "#B91C1C" }
+                          : analysis.screenshot.payment_status === "PENDING"
+                          ? { backgroundColor: "#FEF3C7", color: "#92400E" }
+                          : { backgroundColor: "#D1FAE5", color: "#065F46" },
+                      ]}
+                    >
+                      {analysis.screenshot.payment_status}
+                    </Text>
+                  )}
+                <Text style={styles.confBadge}>
+                  {(analysis.screenshot.confidence_score * 100).toFixed(0)}%
+                  {analysis.processing_time_ms != null ? ` · ${analysis.processing_time_ms}ms` : ""}
+                </Text>
+              </View>
             </View>
 
             {analysis.confirmation_message && (

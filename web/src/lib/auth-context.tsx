@@ -2,7 +2,16 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { api, clearTokens, getStoredAccessToken, storeTokens } from "@/lib/api";
+import {
+  api,
+  ApiError,
+  clearTokens,
+  getCachedUser,
+  getStoredAccessToken,
+  getStoredRefreshToken,
+  storeCachedUser,
+  storeTokens,
+} from "@/lib/api";
 import { User } from "@/types";
 
 interface AuthContextValue {
@@ -34,17 +43,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const refreshUser = useCallback(async () => {
     const token = getStoredAccessToken();
-    if (!token) {
+    const refreshToken = getStoredRefreshToken();
+    if (!token && !refreshToken) {
       setUser(null);
       setLoading(false);
       return;
     }
+
+    const cached = getCachedUser();
+    if (cached) {
+      setUser(cached);
+      setLoading(false);
+    }
+
     try {
       const me = await api.me();
       setUser(me);
-    } catch {
-      clearTokens();
-      setUser(null);
+      storeCachedUser(me);
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+        clearTokens();
+        setUser(null);
+      }
     } finally {
       setLoading(false);
     }
@@ -57,6 +77,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const login = async (identifier: string, password: string) => {
     const res = await api.login({ identifier, password });
     storeTokens(res.access_token, res.refresh_token);
+    storeCachedUser(res.user);
     setUser(res.user);
     router.push("/dashboard");
   };
@@ -67,6 +88,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   ) => {
     const res = await api.loginWithOtp({ mobile_number: mobileNumber, ...otpOrToken });
     storeTokens(res.access_token, res.refresh_token);
+    storeCachedUser(res.user);
     setUser(res.user);
     router.push("/dashboard");
   };
@@ -74,6 +96,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const register = async (fullName: string, email: string, password: string) => {
     const res = await api.register({ full_name: fullName, email, password });
     storeTokens(res.access_token, res.refresh_token);
+    storeCachedUser(res.user);
     setUser(res.user);
     router.push("/dashboard");
   };
@@ -88,6 +111,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }) => {
     const res = await api.registerWithOtp(payload);
     storeTokens(res.access_token, res.refresh_token);
+    storeCachedUser(res.user);
     setUser(res.user);
     router.push("/dashboard");
   };

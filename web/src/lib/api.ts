@@ -44,6 +44,7 @@ const API_BASE =
 
 const ACCESS_KEY = "met_access_token";
 const REFRESH_KEY = "met_refresh_token";
+const CACHED_USER_KEY = "met_cached_user";
 
 export function getStoredAccessToken(): string | null {
   if (typeof window === "undefined") return null;
@@ -61,10 +62,30 @@ export function storeTokens(access: string, refresh: string) {
   localStorage.setItem(REFRESH_KEY, refresh);
 }
 
+export function storeCachedUser(user: User) {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(CACHED_USER_KEY, JSON.stringify(user));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function getCachedUser(): User | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = localStorage.getItem(CACHED_USER_KEY);
+    return raw ? (JSON.parse(raw) as User) : null;
+  } catch {
+    return null;
+  }
+}
+
 export function clearTokens() {
   if (typeof window === "undefined") return;
   localStorage.removeItem(ACCESS_KEY);
   localStorage.removeItem(REFRESH_KEY);
+  localStorage.removeItem(CACHED_USER_KEY);
 }
 
 export class ApiError extends Error {
@@ -75,25 +96,38 @@ export class ApiError extends Error {
   }
 }
 
-async function tryRefreshToken(): Promise<boolean> {
-  const refreshToken = getStoredRefreshToken();
-  if (!refreshToken) return false;
-  try {
-    const res = await fetch(`${API_BASE}/auth/refresh`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ refresh_token: refreshToken }),
-    });
-    if (!res.ok) {
-      clearTokens();
-      return false;
+let refreshPromise: Promise<"ok" | "invalid" | "transient"> | null = null;
+
+async function tryRefreshToken(): Promise<"ok" | "invalid" | "transient"> {
+  if (refreshPromise) return refreshPromise;
+  refreshPromise = (async () => {
+    const refreshToken = getStoredRefreshToken();
+    if (!refreshToken) return "invalid";
+    try {
+      const res = await fetch(`${API_BASE}/auth/refresh`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refresh_token: refreshToken }),
+      });
+      if (res.status === 401 || res.status === 403) {
+        clearTokens();
+        return "invalid";
+      }
+      if (!res.ok) {
+        // Keep tokens on 429 / 5xx / transient cold-start responses
+        return "transient";
+      }
+      const data: TokenResponse = await res.json();
+      storeTokens(data.access_token, data.refresh_token);
+      if (data.user) storeCachedUser(data.user);
+      return "ok";
+    } catch {
+      return "transient";
+    } finally {
+      refreshPromise = null;
     }
-    const data: TokenResponse = await res.json();
-    storeTokens(data.access_token, data.refresh_token);
-    return true;
-  } catch {
-    return false;
-  }
+  })();
+  return refreshPromise;
 }
 
 async function request<T>(
@@ -118,8 +152,11 @@ async function request<T>(
 
   if (res.status === 401 && retryOn401 && getStoredRefreshToken()) {
     const refreshed = await tryRefreshToken();
-    if (refreshed) {
+    if (refreshed === "ok") {
       return request<T>(path, options, false);
+    }
+    if (refreshed === "transient") {
+      throw new ApiError("Server temporarily unavailable. Your session is preserved — please retry.", 503);
     }
   }
 
@@ -161,7 +198,7 @@ export async function downloadProtectedFile(path: string, fallbackFilename: stri
 
   if (res.status === 401 && getStoredRefreshToken()) {
     const ok = await tryRefreshToken();
-    if (ok) {
+    if (ok === "ok") {
       token = getStoredAccessToken();
       res = await fetch(`${API_BASE}${path}`, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},

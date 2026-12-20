@@ -13,12 +13,11 @@ import {
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { InlineVoiceBar } from "@/components/voice/InlineVoiceBar";
 import { ApiError, mobileApi } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { AppThemeColors, useTheme } from "@/lib/theme-context";
 import { getTodayIso } from "@/lib/format";
-import { CandidateTransaction, Category } from "@/types";
+import { Category } from "@/types";
 
 export default function AddIncomeScreen() {
   const router = useRouter();
@@ -40,51 +39,6 @@ export default function AddIncomeScreen() {
       if (cats.length > 0) setCategoryId(cats[0].id);
     });
   }, []);
-
-  const handleVoiceParsed = async (cand: CandidateTransaction, directSave: boolean) => {
-    const nextTitle = cand.title || "";
-    const nextAmt = cand.amount != null ? String(cand.amount) : "";
-    const nextDate = cand.transaction_date || getTodayIso();
-    const matchedCat =
-      categories.find((c) => c.name.toLowerCase() === cand.category_name.toLowerCase()) ||
-      categories.find((c) => c.name.toLowerCase().includes("salary")) ||
-      categories[0];
-
-    setTitle(nextTitle);
-    setAmount(nextAmt);
-    setReceivedDate(nextDate);
-    if (matchedCat) setCategoryId(matchedCat.id);
-    if (cand.notes) setNotes(cand.notes);
-
-    if (
-      directSave &&
-      nextTitle &&
-      cand.amount != null &&
-      cand.amount > 0 &&
-      matchedCat &&
-      !cand.requires_attention
-    ) {
-      setSaving(true);
-      try {
-        await mobileApi.createTransaction({
-          transaction_type: "INCOME",
-          title: nextTitle,
-          amount: Number(cand.amount),
-          category_id: matchedCat.id,
-          payment_mode: null,
-          transaction_date: nextDate,
-          notes: cand.notes || null,
-        });
-        Alert.alert("Saved", `Recorded "${nextTitle}" (${currencySymbol}${cand.amount}).`, [
-          { text: "OK", onPress: () => router.back() },
-        ]);
-      } catch (err) {
-        Alert.alert("Error", err instanceof ApiError ? err.message : "Could not save income.");
-      } finally {
-        setSaving(false);
-      }
-    }
-  };
 
   const handleSave = async () => {
     const val = Number(amount);
@@ -132,7 +86,6 @@ export default function AddIncomeScreen() {
 
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
         <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
-          <InlineVoiceBar expectedType="INCOME" onParsed={handleVoiceParsed} />
           <View style={styles.amountBox}>
             <Text style={styles.currencySym}>{currencySymbol}</Text>
             <TextInput

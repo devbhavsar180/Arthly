@@ -3,11 +3,10 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { CheckCircle2, Plus, ArrowUpRight, Info } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
-import { InlineVoiceBar } from "@/components/voice/InlineVoiceBar";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { formatCurrency, formatDisplayDate, getTodayIso } from "@/lib/format";
-import { CandidateTransaction, Category, Transaction } from "@/types";
+import { Category, Transaction } from "@/types";
 
 export default function AddIncomePage() {
   const { currencySymbol, currencyCode } = useAuth();
@@ -84,57 +83,6 @@ export default function AddIncomePage() {
     }
   };
 
-  const handleVoiceParsed = async (cand: CandidateTransaction, directSave: boolean) => {
-    setError("");
-    setSuccessMsg("");
-    const nextTitle = cand.title || "";
-    const nextAmt = cand.amount != null ? String(cand.amount) : "";
-    const nextDate = cand.transaction_date || getTodayIso();
-    const matchedCat =
-      categories.find((c) => c.name.toLowerCase() === cand.category_name.toLowerCase()) ||
-      categories.find((c) => c.name.toLowerCase().includes("salary")) ||
-      categories[0];
-
-    setTitle(nextTitle);
-    setAmount(nextAmt);
-    setReceivedDate(nextDate);
-    if (matchedCat) setCategoryId(matchedCat.id);
-    if (cand.notes) setNotes(cand.notes);
-
-    if (
-      directSave &&
-      nextTitle &&
-      cand.amount != null &&
-      cand.amount > 0 &&
-      matchedCat &&
-      !cand.requires_attention
-    ) {
-      setSubmitting(true);
-      try {
-        await api.createTransaction({
-          transaction_type: "INCOME",
-          title: nextTitle,
-          amount: Number(cand.amount),
-          category_id: matchedCat.id,
-          payment_mode: null,
-          transaction_date: nextDate,
-          notes: cand.notes || null,
-        });
-        setTitle("");
-        setAmount("");
-        setNotes("");
-        setSuccessMsg(`Voice income saved: ${nextTitle} (${fmt(Number(cand.amount))}).`);
-        await loadData();
-      } catch (err) {
-        setError(err instanceof ApiError ? err.message : "Could not auto-save voice income.");
-      } finally {
-        setSubmitting(false);
-      }
-    } else {
-      setSuccessMsg("Voice details filled below — please review and confirm before saving.");
-    }
-  };
-
   const handleAddCategory = async () => {
     if (!newCatName.trim()) return;
     try {
@@ -184,8 +132,6 @@ export default function AddIncomePage() {
                 {error}
               </div>
             )}
-
-            <InlineVoiceBar expectedType="INCOME" onParsed={handleVoiceParsed} />
 
             <form onSubmit={handleSubmit} className="space-y-5">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
