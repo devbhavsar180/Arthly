@@ -59,12 +59,37 @@ const DEFAULT_API_BASE =
 
 let cachedApiBase: string | null = null;
 
+function isLoopbackUrl(url: string): boolean {
+  return /^https?:\/\/(10\.0\.2\.2|localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(url.trim());
+}
+
 export async function getApiBaseUrl(): Promise<string> {
   if (cachedApiBase) return cachedApiBase;
   const stored = await SecureStore.getItemAsync(API_URL_KEY);
-  const resolved = stored ? stored.replace(/\/$/, "") : DEFAULT_API_BASE;
+  let resolved = stored ? stored.trim().replace(/\/$/, "") : DEFAULT_API_BASE;
+  // Self-heal real phones / OTA builds that accidentally saved emulator localhost URL
+  if (!__DEV__ && stored && isLoopbackUrl(resolved)) {
+    await SecureStore.deleteItemAsync(API_URL_KEY).catch(() => {});
+    resolved = PROD_API_BASE;
+  }
   cachedApiBase = resolved;
   return resolved;
+}
+
+export async function wakeServerQuietly(): Promise<void> {
+  try {
+    const base = await getApiBaseUrl();
+    const healthUrl = base.replace(/\/api\/v1\/?$/, "") + "/health";
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 35000);
+    try {
+      await fetch(healthUrl, { method: "GET", signal: ctrl.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch {
+    // Non-fatal wake-up ping
+  }
 }
 
 export async function setApiBaseUrl(url: string): Promise<string> {
@@ -162,13 +187,30 @@ async function tryRefreshToken(): Promise<"ok" | "invalid" | "transient"> {
   return refreshPromise;
 }
 
+async function fetchWithTimeout(url: string, options: RequestInit, timeoutMs = 28000): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 async function request<T>(
   path: string,
   options: RequestInit = {},
-  retryOn401 = true
+  retryOn401 = true,
+  transientAttempt = 0
 ): Promise<T> {
   const base = await getApiBaseUrl();
   const token = await getAccessToken();
+  const method = (options.method || "GET").toUpperCase();
+  const isIdempotentGet = method === "GET";
   const isFormData = typeof FormData !== "undefined" && options.body instanceof FormData;
   const headers: Record<string, string> = {
     ...(isFormData ? {} : { "Content-Type": "application/json" }),
@@ -180,18 +222,42 @@ async function request<T>(
 
   let res: Response;
   try {
-    res = await fetch(`${base}${path}`, { ...options, headers });
-  } catch {
+    res = await fetchWithTimeout(`${base}${path}`, { ...options, headers }, isIdempotentGet ? 30000 : 45000);
+  } catch (err: any) {
+    // Auto-retry idempotent GET requests when Render is waking up or network blips
+    if (isIdempotentGet && transientAttempt < 2) {
+      await sleep(transientAttempt === 0 ? 1500 : 3500);
+      return request<T>(path, options, retryOn401, transientAttempt + 1);
+    }
+    const isTimeout = err?.name === "AbortError";
     throw new ApiError(
-      `Cannot connect to Arthly server at ${base}. Update Server URL in Login or Profile.`,
+      isTimeout
+        ? `Arthly server (${base}) is waking up. Please wait a moment and tap Retry.`
+        : `Cannot connect to Arthly server at ${base}. Please check internet and tap Retry.`,
       0
     );
+  }
+
+  if (
+    isIdempotentGet &&
+    transientAttempt < 2 &&
+    (res.status === 429 || res.status === 502 || res.status === 503 || res.status === 504)
+  ) {
+    const retryAfterSec = Number(res.headers.get("retry-after"));
+    const waitMs =
+      Number.isFinite(retryAfterSec) && retryAfterSec > 0 && retryAfterSec <= 10
+        ? retryAfterSec * 1000
+        : transientAttempt === 0
+        ? 2000
+        : 4000;
+    await sleep(waitMs);
+    return request<T>(path, options, retryOn401, transientAttempt + 1);
   }
 
   if (res.status === 401 && retryOn401 && (await getRefreshToken())) {
     const refreshed = await tryRefreshToken();
     if (refreshed === "ok") {
-      return request<T>(path, options, false);
+      return request<T>(path, options, false, transientAttempt);
     }
     if (refreshed === "transient") {
       throw new ApiError(

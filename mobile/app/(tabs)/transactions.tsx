@@ -30,6 +30,7 @@ export default function TransactionsScreen() {
   const [sortBy, setSortBy] = useState<"date" | "amount">("date");
   const [items, setItems] = useState<Transaction[]>([]);
   const [totals, setTotals] = useState({ income: 0, expenses: 0, net: 0 });
+  const [loadError, setLoadError] = useState("");
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -39,6 +40,7 @@ export default function TransactionsScreen() {
     async (isRefresh = false) => {
       if (isRefresh) setRefreshing(true);
       else setLoading(true);
+      setLoadError("");
       try {
         const res = await mobileApi.listTransactions({
           search: search.trim() || undefined,
@@ -53,6 +55,8 @@ export default function TransactionsScreen() {
           expenses: res.total_expenses,
           net: res.net_balance,
         });
+      } catch (err: any) {
+        setLoadError(err?.message || "Could not load transactions. Please retry.");
       } finally {
         setLoading(false);
         setRefreshing(false);
@@ -137,6 +141,39 @@ export default function TransactionsScreen() {
           </View>
         </View>
       </View>
+
+      {loadError ? (
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 10,
+            marginHorizontal: 16,
+            marginTop: 10,
+            padding: 12,
+            borderRadius: 12,
+            backgroundColor: colors.amberSoft,
+            borderWidth: 1,
+            borderColor: colors.amber,
+          }}
+        >
+          <Ionicons name="cloud-offline-outline" size={18} color={colors.amber} />
+          <Text style={{ flex: 1, fontSize: 12, color: colors.amber, fontWeight: "600" }}>
+            {loadError}
+          </Text>
+          <TouchableOpacity
+            onPress={() => loadList(false)}
+            style={{
+              backgroundColor: colors.amber,
+              paddingHorizontal: 10,
+              paddingVertical: 5,
+              borderRadius: 8,
+            }}
+          >
+            <Text style={{ color: "#fff", fontSize: 11, fontWeight: "800" }}>Retry</Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
 
       {loading && !refreshing ? (
         <ActivityIndicator size="large" color={colors.brand} style={{ marginTop: 40 }} />

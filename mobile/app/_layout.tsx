@@ -16,7 +16,7 @@ import {
   ensureThreeDayReminderScheduled,
   registerForPushNotificationsAsync,
 } from "@/lib/notifications";
-import { mobileApi } from "@/lib/api";
+import { mobileApi, wakeServerQuietly } from "@/lib/api";
 import { checkAndDownloadUpdateSafely } from "@/lib/updates";
 import { COLORS } from "@/lib/format";
 
@@ -29,8 +29,9 @@ function RootNavigator() {
   const router = useRouter();
   const pendingShareUri = useRef<string | null>(null);
 
-  // Silent background EAS OTA update check on app launch (applies safely on next restart)
+  // Warm up Render server + silent background EAS OTA check on app launch
   useEffect(() => {
+    wakeServerQuietly().catch(() => {});
     checkAndDownloadUpdateSafely().catch(() => {});
   }, []);
 

@@ -1,4 +1,5 @@
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
   ActivityIndicator,
   Image,
@@ -35,24 +36,52 @@ export default function HomeDashboardScreen() {
   const [data, setData] = useState<DashboardResponse | null>(null);
   const [budgets, setBudgets] = useState<BudgetPeriodSummary | null>(null);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [loadError, setLoadError] = useState("");
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
+  const cacheKey = user?.id ? `arthly_dash_cache_${user.id}_${year}_${month}` : null;
+
+  // Immediately restore cached dashboard so updates / cold starts never show blank ₹0.00
+  useEffect(() => {
+    if (!cacheKey) return;
+    AsyncStorage.getItem(cacheKey)
+      .then((raw) => {
+        if (raw) {
+          const parsed = JSON.parse(raw) as DashboardResponse;
+          setData((prev) => prev || parsed);
+          setLoading(false);
+        }
+      })
+      .catch(() => {});
+  }, [cacheKey]);
+
   const loadData = useCallback(async () => {
+    setLoadError("");
     try {
       const [dashRes, budRes, notifRes] = await Promise.allSettled([
         mobileApi.getDashboard({ month, year }),
         mobileApi.getBudgets({ month, year }),
         mobileApi.listNotifications(true),
       ]);
-      if (dashRes.status === "fulfilled") setData(dashRes.value);
+      if (dashRes.status === "fulfilled") {
+        setData(dashRes.value);
+        if (cacheKey) {
+          AsyncStorage.setItem(cacheKey, JSON.stringify(dashRes.value)).catch(() => {});
+        }
+      } else {
+        const reason = dashRes.reason;
+        setLoadError(
+          reason?.message || "Could not load your latest data. Server may be waking up."
+        );
+      }
       if (budRes.status === "fulfilled") setBudgets(budRes.value);
       if (notifRes.status === "fulfilled") setUnreadCount(notifRes.value.unread_count || 0);
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [month, year]);
+  }, [cacheKey, month, year]);
 
   useFocusEffect(
     useCallback(() => {
@@ -166,6 +195,30 @@ export default function HomeDashboardScreen() {
             <Ionicons name="chevron-forward" size={18} color={colors.text} />
           </TouchableOpacity>
         </View>
+
+        {loadError ? (
+          <View style={styles.alertBanner}>
+            <Ionicons name="cloud-offline-outline" size={20} color={colors.amber} />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.alertTitle}>Sync Issue</Text>
+              <Text style={styles.alertSub}>{loadError}</Text>
+            </View>
+            <TouchableOpacity
+              onPress={() => {
+                setRefreshing(true);
+                loadData();
+              }}
+              style={{
+                backgroundColor: colors.amber,
+                paddingHorizontal: 12,
+                paddingVertical: 6,
+                borderRadius: 8,
+              }}
+            >
+              <Text style={{ color: "#fff", fontSize: 11, fontWeight: "800" }}>Retry</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
 
         {/* Hero Balance Card */}
         <View style={styles.heroCard}>
