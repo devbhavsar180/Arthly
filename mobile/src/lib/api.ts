@@ -47,11 +47,15 @@ const REFRESH_KEY = "met_refresh_token";
 const CACHED_USER_KEY = "met_cached_user";
 const API_URL_KEY = "met_custom_api_url";
 
+const PROD_API_BASE = "https://arthly-vqnn.onrender.com/api/v1";
+
 const DEFAULT_API_BASE =
   process.env.EXPO_PUBLIC_API_URL?.replace(/\/$/, "") ||
-  (Platform.OS === "android"
-    ? "http://10.0.2.2:8000/api/v1"
-    : "http://localhost:8000/api/v1");
+  (__DEV__
+    ? Platform.OS === "android"
+      ? "http://10.0.2.2:8000/api/v1"
+      : "http://localhost:8000/api/v1"
+    : PROD_API_BASE);
 
 let cachedApiBase: string | null = null;
 
