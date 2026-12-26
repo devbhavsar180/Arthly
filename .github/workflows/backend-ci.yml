@@ -47,7 +47,7 @@ jobs:
       - name: Run pytest suite
         env:
           APP_ENV: test
-          DATABASE_URL: sqlite:///:memory:
+          DATABASE_URL: "sqlite:///:memory:"
         run: pytest -v
 
   verify-live-deploy:
@@ -58,7 +58,7 @@ jobs:
     steps:
       - name: Poll Render /health after auto-deploy
         env:
-          HEALTH_URL: ${{ vars.RENDER_HEALTH_URL || 'https://arthly-vqnn.onrender.com/health' }}
+          HEALTH_URL: "${{ vars.RENDER_HEALTH_URL || 'https://arthly-vqnn.onrender.com/health' }}"
         run: |
           echo "Waiting 30s for Render auto-deploy to start..."
           sleep 30
