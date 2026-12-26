@@ -14,6 +14,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Link, useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
+import { BrandFooter } from "@/components/BrandFooter";
 import { ApiError, getApiBaseUrl, setApiBaseUrl } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { AppThemeColors, useTheme } from "@/lib/theme-context";
@@ -36,6 +37,7 @@ export default function LoginScreen() {
   const [serverUrl, setServerUrl] = useState("");
 
   const trimmedIdent = identifier.trim();
+  const isOwnerEmail = trimmedIdent.toLowerCase() === "dev@gmail.com";
   const isEmailMode = trimmedIdent.includes("@") || /[a-zA-Z]/.test(trimmedIdent);
   const isPhoneMode = trimmedIdent.length > 0 && !isEmailMode;
 
@@ -196,32 +198,38 @@ export default function LoginScreen() {
             </View>
           </View>
 
-          <TouchableOpacity
-            onPress={() => setShowServerBox((s) => !s)}
-            style={styles.serverToggle}
-          >
-            <Ionicons name="server-outline" size={14} color={colors.textMuted} />
-            <Text style={styles.serverToggleText}>
-              {showServerBox ? "Hide API Server Settings" : "API Server Settings"}
-            </Text>
-          </TouchableOpacity>
-
-          {showServerBox && (
-            <View style={styles.serverBox}>
-              <Text style={styles.label}>Backend API URL</Text>
-              <TextInput
-                style={styles.input}
-                value={serverUrl}
-                onChangeText={setServerUrl}
-                autoCapitalize="none"
-                placeholder="http://192.168.1.10:8000/api/v1"
-                placeholderTextColor={colors.textLight}
-              />
-              <TouchableOpacity style={styles.secondaryBtn} onPress={handleSaveServerUrl}>
-                <Text style={styles.secondaryBtnText}>Save API URL</Text>
+          {isOwnerEmail && (
+            <>
+              <TouchableOpacity
+                onPress={() => setShowServerBox((s) => !s)}
+                style={styles.serverToggle}
+              >
+                <Ionicons name="server-outline" size={14} color={colors.textMuted} />
+                <Text style={styles.serverToggleText}>
+                  {showServerBox ? "Hide API Server Settings" : "API Server Settings"}
+                </Text>
               </TouchableOpacity>
-            </View>
+
+              {showServerBox && (
+                <View style={styles.serverBox}>
+                  <Text style={styles.label}>Backend API URL</Text>
+                  <TextInput
+                    style={styles.input}
+                    value={serverUrl}
+                    onChangeText={setServerUrl}
+                    autoCapitalize="none"
+                    placeholder="https://arthly-vqnn.onrender.com/api/v1"
+                    placeholderTextColor={colors.textLight}
+                  />
+                  <TouchableOpacity style={styles.secondaryBtn} onPress={handleSaveServerUrl}>
+                    <Text style={styles.secondaryBtnText}>Save API URL</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
+            </>
           )}
+
+          <BrandFooter compact />
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>

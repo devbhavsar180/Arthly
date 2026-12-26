@@ -15,6 +15,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { ApiError, mobileApi } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
+import { sendInstantLocalNotification } from "@/lib/notifications";
 import { AppThemeColors, useTheme } from "@/lib/theme-context";
 import { getTodayIso } from "@/lib/format";
 import { Category } from "@/types";
@@ -66,6 +67,11 @@ export default function AddIncomeScreen() {
         transaction_date: receivedDate.trim() || getTodayIso(),
         notes: notes.trim() || null,
       });
+      sendInstantLocalNotification(
+        "Income Added",
+        `${title.trim()} — ${currencySymbol}${val.toFixed(2)} recorded in Arthly.`,
+        "/notifications"
+      ).catch(() => {});
       router.back();
     } catch (err) {
       Alert.alert("Error", err instanceof ApiError ? err.message : "Could not save income.");

@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, UploadFile, status
 from sqlalchemy.orm import Session, joinedload
 from starlette.concurrency import run_in_threadpool
 
@@ -15,7 +15,12 @@ from app.schemas.arthly_plus import (
 )
 from app.schemas.transaction import TransactionOut
 from app.services.analytics import serialize_transaction
-from app.services.notification_service import check_unusual_spending, evaluate_budgets_for_user
+from app.services.notification_service import (
+    check_unusual_spending,
+    deliver_push_for_notification_ids,
+    evaluate_budgets_for_user,
+    notify_transaction_added,
+)
 from app.services.screenshot_ocr import (
     SCREENSHOT_CATEGORIES,
     analyze_screenshot_and_check_duplicates,
@@ -99,6 +104,7 @@ async def analyze_payment_screenshot(
 def confirm_screenshot_transaction(
     screenshot_id: str,
     payload: ScreenshotConfirmRequest,
+    background_tasks: BackgroundTasks,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -179,15 +185,30 @@ def confirm_screenshot_transaction(
     if ref_id:
         shot.upi_transaction_id = ref_id
 
-    evaluate_budgets_for_user(db, current_user.id, payload.transaction_date.month, payload.transaction_date.year)
     tx_loaded = (
         db.query(Transaction)
         .options(joinedload(Transaction.category))
         .filter(Transaction.id == tx.id)
         .first()
     )
-    check_unusual_spending(db, tx_loaded)
+    notif_ids: list[str] = []
+    currency_sym = (
+        current_user.settings.currency_symbol
+        if current_user.settings and current_user.settings.currency_symbol
+        else "₹"
+    )
+    added_n = notify_transaction_added(db, tx_loaded, currency_symbol=currency_sym)
+    if added_n:
+        notif_ids.append(added_n.id)
+    if tx_loaded.transaction_type == "EXPENSE":
+        budget_notifs = evaluate_budgets_for_user(db, current_user.id, payload.transaction_date.month, payload.transaction_date.year)
+        notif_ids.extend(n.id for n in budget_notifs)
+        unusual = check_unusual_spending(db, tx_loaded)
+        if unusual:
+            notif_ids.append(unusual.id)
     db.commit()
+    if notif_ids:
+        background_tasks.add_task(deliver_push_for_notification_ids, notif_ids)
     return serialize_transaction(tx_loaded)
 
 

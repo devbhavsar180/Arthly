@@ -168,7 +168,8 @@ export async function scheduleLocalDailyReminder(enabled: boolean): Promise<void
 export async function sendInstantLocalNotification(
   title: string,
   body: string,
-  actionUrl: string = "/notifications"
+  actionUrl: string = "/notifications",
+  channelId: string = NOTIFICATION_CHANNELS.transactions
 ): Promise<void> {
   try {
     await ensureNotificationChannels();
@@ -179,10 +180,26 @@ export async function sendInstantLocalNotification(
         data: { action_url: actionUrl },
         sound: "default",
       },
-      trigger: null,
+      trigger:
+        Platform.OS === "android"
+          ? { channelId }
+          : null,
     });
   } catch {
-    // ignore
+    // Fallback without channel trigger
+    try {
+      await Notifications.scheduleNotificationAsync({
+        content: {
+          title,
+          body,
+          data: { action_url: actionUrl },
+          sound: "default",
+        },
+        trigger: null,
+      });
+    } catch {
+      // ignore
+    }
   }
 }
 

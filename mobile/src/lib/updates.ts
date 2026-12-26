@@ -4,7 +4,11 @@
  * - Downloads compatible JS/UI/AI updates silently in the background
  * - Never interrupts an active transaction; applies cleanly on next restart
  */
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Updates from "expo-updates";
+import { NOTIFICATION_CHANNELS, sendInstantLocalNotification } from "@/lib/notifications";
+
+const LAST_NOTIFIED_UPDATE_KEY = "arthly_last_notified_ota_id";
 
 export interface OtaUpdateStatus {
   isEnabled: boolean;
@@ -47,8 +51,20 @@ export async function checkAndDownloadUpdateSafely(): Promise<OtaUpdateStatus> {
 
     const fetchRes = await Updates.fetchUpdateAsync();
     if (fetchRes.isNew) {
+      const newId = fetchRes.manifest?.id || check.manifest?.id || "latest";
+      const prevNotified = await AsyncStorage.getItem(LAST_NOTIFIED_UPDATE_KEY).catch(() => null);
+      if (prevNotified !== newId) {
+        await AsyncStorage.setItem(LAST_NOTIFIED_UPDATE_KEY, newId).catch(() => {});
+        await sendInstantLocalNotification(
+          "Arthly Update Ready!",
+          "A new update has been downloaded. Restart Arthly to apply the latest features & fixes.",
+          "/(tabs)/profile",
+          NOTIFICATION_CHANNELS.alerts
+        );
+      }
       return {
         ...base,
+        updateId: newId,
         status: "ready",
         message: "New update downloaded. It will apply automatically the next time you restart Arthly.",
       };

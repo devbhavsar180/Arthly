@@ -15,6 +15,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { ApiError, mobileApi } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
+import { sendInstantLocalNotification } from "@/lib/notifications";
 import { AppThemeColors, useTheme } from "@/lib/theme-context";
 import { getTodayIso, PAYMENT_MODES } from "@/lib/format";
 import { Category, PaymentMode } from "@/types";
@@ -67,6 +68,11 @@ export default function AddExpenseScreen() {
         transaction_date: txDate.trim() || getTodayIso(),
         notes: notes.trim() || null,
       });
+      sendInstantLocalNotification(
+        "Expense Added",
+        `${title.trim()} — ${currencySymbol}${val.toFixed(2)} recorded in Arthly.`,
+        "/notifications"
+      ).catch(() => {});
       router.back();
     } catch (err) {
       Alert.alert("Error", err instanceof ApiError ? err.message : "Could not save expense.");

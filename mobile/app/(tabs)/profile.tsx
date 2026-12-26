@@ -11,6 +11,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
+import { BrandFooter } from "@/components/BrandFooter";
 import { ApiError, getApiBaseUrl, mobileApi, setApiBaseUrl } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import {
@@ -41,6 +42,7 @@ export default function ProfileScreen() {
   const { theme, setTheme, colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
+  const isOwner = (user?.email || "").trim().toLowerCase() === "dev@gmail.com";
 
   const [fullName, setFullName] = useState(user?.full_name || "");
   const [email, setEmail] = useState(user?.email || "");
@@ -405,39 +407,43 @@ export default function ProfileScreen() {
           <Text style={styles.subMuted}>{categories.length} categories configured</Text>
         </View>
 
-        {/* Server URL & Backup */}
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>Server & Backup</Text>
-          <TextInput
-            style={styles.input}
-            value={serverUrl}
-            onChangeText={setServerUrl}
-            autoCapitalize="none"
-            placeholderTextColor={colors.textLight}
-          />
-          <TouchableOpacity
-            style={styles.secondaryBtn}
-            onPress={async () => {
-              const updated = await setApiBaseUrl(serverUrl);
-              setServerUrl(updated);
-              Alert.alert("Updated", `API Server: ${updated}`);
-            }}
-          >
-            <Text style={styles.secondaryBtnText}>Update Server URL</Text>
-          </TouchableOpacity>
+        {/* Server URL & Backup — visible ONLY to dev@gmail.com */}
+        {isOwner && (
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>Server & Backup</Text>
+            <TextInput
+              style={styles.input}
+              value={serverUrl}
+              onChangeText={setServerUrl}
+              autoCapitalize="none"
+              placeholderTextColor={colors.textLight}
+            />
+            <TouchableOpacity
+              style={styles.secondaryBtn}
+              onPress={async () => {
+                const updated = await setApiBaseUrl(serverUrl);
+                setServerUrl(updated);
+                Alert.alert("Updated", `API Server: ${updated}`);
+              }}
+            >
+              <Text style={styles.secondaryBtnText}>Update Server URL</Text>
+            </TouchableOpacity>
 
-          <TouchableOpacity
-            style={[styles.primaryBtn, { backgroundColor: colors.sage }]}
-            onPress={exportBackup}
-          >
-            <Text style={styles.primaryBtnText}>Export JSON Backup</Text>
-          </TouchableOpacity>
-        </View>
+            <TouchableOpacity
+              style={[styles.primaryBtn, { backgroundColor: colors.sage }]}
+              onPress={exportBackup}
+            >
+              <Text style={styles.primaryBtnText}>Export JSON Backup</Text>
+            </TouchableOpacity>
+          </View>
+        )}
 
         <TouchableOpacity style={styles.logoutBtn} onPress={logout}>
           <Ionicons name="log-out-outline" size={18} color={colors.rose} />
           <Text style={styles.logoutText}>Sign Out</Text>
         </TouchableOpacity>
+
+        <BrandFooter />
       </ScrollView>
     </SafeAreaView>
   );

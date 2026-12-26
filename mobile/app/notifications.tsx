@@ -28,21 +28,25 @@ export default function NotificationsScreen() {
   const styles = useMemo(() => createStyles(colors), [colors]);
   const [items, setItems] = useState<AppNotification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [totalCount, setTotalCount] = useState(0);
+  const [loadError, setLoadError] = useState("");
   const [prefs, setPrefs] = useState<NotificationPreferences | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
   const loadData = useCallback(async () => {
+    setLoadError("");
     try {
       const [listRes, prefRes] = await Promise.all([
-        mobileApi.listNotifications(false),
+        mobileApi.listNotifications(false, 200),
         mobileApi.getNotificationPreferences(),
       ]);
-      setItems(listRes.items);
-      setUnreadCount(listRes.unread_count);
+      setItems(listRes.items || []);
+      setUnreadCount(listRes.unread_count || 0);
+      setTotalCount(listRes.total_count ?? (listRes.items?.length || 0));
       setPrefs(prefRes);
-    } catch {
-      // ignore
+    } catch (err: any) {
+      setLoadError(err?.message || "Could not load notifications.");
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -135,7 +139,9 @@ export default function NotificationsScreen() {
           </TouchableOpacity>
           <View style={{ flex: 1 }}>
             <Text style={styles.title}>Notifications</Text>
-            <Text style={styles.sub}>{unreadCount} unread alert(s)</Text>
+            <Text style={styles.sub}>
+              {totalCount} total · {unreadCount} unread
+            </Text>
           </View>
           <TouchableOpacity onPress={handleTestNotification} style={styles.iconAction}>
             <Ionicons name="notifications-outline" size={18} color={colors.brand} />
@@ -148,6 +154,13 @@ export default function NotificationsScreen() {
           </TouchableOpacity>
         </View>
 
+        {loadError ? (
+          <View style={[styles.emptyCard, { borderColor: colors.rose }]}>
+            <Ionicons name="alert-circle-outline" size={24} color={colors.rose} />
+            <Text style={[styles.emptyText, { color: colors.rose }]}>{loadError}</Text>
+          </View>
+        ) : null}
+
         {loading ? (
           <ActivityIndicator style={{ marginTop: 24 }} color={colors.brand} />
         ) : items.length === 0 ? (
@@ -156,35 +169,52 @@ export default function NotificationsScreen() {
             <Text style={styles.emptyText}>No notifications yet.</Text>
           </View>
         ) : (
-          items.map((n) => (
-            <TouchableOpacity
-              key={n.id}
-              style={[styles.card, !n.is_read && styles.unreadCard]}
-              onPress={async () => {
-                if (!n.is_read) {
-                  await mobileApi.markNotificationRead(n.id).catch(() => {});
-                  loadData();
-                }
-              }}
-            >
-              <View style={styles.rowBetween}>
-                <Text style={styles.nTitle}>{n.title}</Text>
-                <TouchableOpacity
-                  onPress={async () => {
-                    await mobileApi.deleteNotification(n.id).catch(() => {});
+          items.map((n) => {
+            const typeIcon =
+              n.notification_type === "EXPENSE_ADDED"
+                ? { name: "arrow-down-circle" as const, color: colors.rose }
+                : n.notification_type === "INCOME_ADDED"
+                ? { name: "arrow-up-circle" as const, color: colors.sage }
+                : n.notification_type?.includes("GOAL")
+                ? { name: "trophy" as const, color: colors.sage }
+                : n.notification_type?.includes("BUDGET")
+                ? { name: "warning" as const, color: colors.amber }
+                : n.notification_type === "BILL_REMINDER"
+                ? { name: "calendar" as const, color: colors.indigo }
+                : { name: "notifications" as const, color: colors.brand };
+            return (
+              <TouchableOpacity
+                key={n.id}
+                style={[styles.card, !n.is_read && styles.unreadCard]}
+                onPress={async () => {
+                  if (!n.is_read) {
+                    await mobileApi.markNotificationRead(n.id).catch(() => {});
                     loadData();
-                  }}
-                >
-                  <Ionicons name="trash-outline" size={15} color={colors.textLight} />
-                </TouchableOpacity>
-              </View>
-              <Text style={styles.nMsg}>{n.message}</Text>
-              <Text style={styles.nDate}>
-                {new Date(n.created_at).toLocaleString()}
-                {n.delivery_status ? ` · ${n.delivery_status}` : ""}
-              </Text>
-            </TouchableOpacity>
-          ))
+                  }
+                }}
+              >
+                <View style={styles.rowBetween}>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: 1, paddingRight: 8 }}>
+                    <Ionicons name={typeIcon.name} size={18} color={typeIcon.color} />
+                    <Text style={styles.nTitle}>{n.title}</Text>
+                  </View>
+                  <TouchableOpacity
+                    onPress={async () => {
+                      await mobileApi.deleteNotification(n.id).catch(() => {});
+                      loadData();
+                    }}
+                  >
+                    <Ionicons name="trash-outline" size={15} color={colors.textLight} />
+                  </TouchableOpacity>
+                </View>
+                <Text style={styles.nMsg}>{n.message}</Text>
+                <Text style={styles.nDate}>
+                  {new Date(n.created_at).toLocaleString()}
+                  {n.delivery_status ? ` · ${n.delivery_status}` : ""}
+                </Text>
+              </TouchableOpacity>
+            );
+          })
         )}
 
         {prefs && (

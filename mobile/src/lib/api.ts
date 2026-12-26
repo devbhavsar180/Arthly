@@ -518,8 +518,10 @@ export const mobileApi = {
     ),
 
   // Notifications & Preferences
-  listNotifications: (unreadOnly = false) =>
-    request<NotificationListResponse>(`/notifications${buildQuery({ unread_only: unreadOnly })}`),
+  listNotifications: (unreadOnly = false, limit = 200) =>
+    request<NotificationListResponse>(
+      `/notifications${buildQuery({ unread_only: unreadOnly, limit })}`
+    ),
   markNotificationRead: (id: string) =>
     request<AppNotification>(`/notifications/${id}/read`, { method: "PUT" }),
   markAllNotificationsRead: () =>

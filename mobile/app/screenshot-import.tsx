@@ -16,6 +16,7 @@ import * as DocumentPicker from "expo-document-picker";
 import { Ionicons } from "@expo/vector-icons";
 import { ApiError, mobileApi } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
+import { sendInstantLocalNotification } from "@/lib/notifications";
 import { AppThemeColors, useTheme } from "@/lib/theme-context";
 import { formatCurrency, getTodayIso, PAYMENT_MODES } from "@/lib/format";
 import { PaymentScreenshotRecord, ScreenshotAnalyzeResponse, TransactionType } from "@/types";
@@ -142,8 +143,13 @@ export default function ScreenshotImportScreen() {
         transaction_id: upiTxId.trim() || null,
         notes: notes.trim() || null,
       });
+      sendInstantLocalNotification(
+        saved.transaction_type === "INCOME" ? "Income Added" : "Expense Added",
+        `${saved.title} — ${formatCurrency(saved.amount, currencySymbol, currencyCode)} (Screenshot).`,
+        "/notifications"
+      ).catch(() => {});
       Alert.alert(
-        "Expense Saved",
+        saved.transaction_type === "INCOME" ? "Income Saved" : "Expense Saved",
         `Recorded "${saved.title}" (${formatCurrency(saved.amount, currencySymbol, currencyCode)})`,
         [{ text: "OK", onPress: () => router.back() }]
       );

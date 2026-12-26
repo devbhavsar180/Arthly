@@ -17,6 +17,7 @@ import {
   ExpenseDonutChart,
   IncomeVsExpenseChart,
 } from "@/components/Charts";
+import { BrandFooter } from "@/components/BrandFooter";
 import { mobileApi } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { AppThemeColors, useTheme } from "@/lib/theme-context";
@@ -389,6 +390,8 @@ export default function HomeDashboardScreen() {
             </>
           )
         )}
+
+        <BrandFooter compact />
       </ScrollView>
     </SafeAreaView>
   );

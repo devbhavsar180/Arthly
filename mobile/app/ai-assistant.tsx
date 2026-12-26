@@ -21,6 +21,7 @@ import { ApiError, mobileApi } from "@/lib/api";
 import { AiComparisonCard, MobileComparisonData } from "@/components/ai/AiComparisonCard";
 import { useAuth } from "@/lib/auth-context";
 import { formatCurrency, getTodayIso } from "@/lib/format";
+import { sendInstantLocalNotification } from "@/lib/notifications";
 import { speakText, stopSpeaking } from "@/lib/tts";
 import { AppThemeColors, useTheme } from "@/lib/theme-context";
 import { AIChatLanguage, AIConversation, AIMessage, TransactionType } from "@/types";
@@ -343,6 +344,11 @@ export default function MobileAIAssistantScreen() {
           notes: draft.notes || null,
         });
         setDraftStatus((prev) => ({ ...prev, [draft.idempotency_key]: "saved" }));
+        sendInstantLocalNotification(
+          saved.transaction_type === "INCOME" ? "Income Added" : "Expense Added",
+          `${saved.title} — ${formatCurrency(saved.amount, currencySymbol)} (${saved.category_name}).`,
+          "/notifications"
+        ).catch(() => {});
         Alert.alert(
           "Saved",
           `Added "${saved.title}" (${formatCurrency(saved.amount, currencySymbol)}) under ${saved.category_name}.`
