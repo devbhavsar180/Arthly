@@ -25,7 +25,7 @@ import { BudgetPeriodSummary, DashboardResponse } from "@/types";
 
 export default function HomeDashboardScreen() {
   const { user, currencySymbol, currencyCode } = useAuth();
-  const { colors, logoSource } = useTheme();
+  const { theme, colors, logoSource, toggleTheme } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
   const now = new Date();
@@ -120,6 +120,17 @@ export default function HomeDashboardScreen() {
             </View>
           </View>
           <View style={styles.headerActions}>
+            <TouchableOpacity
+              style={styles.iconBtn}
+              onPress={toggleTheme}
+              accessibilityLabel={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+            >
+              <Ionicons
+                name={theme === "dark" ? "sunny-outline" : "moon-outline"}
+                size={20}
+                color={colors.text}
+              />
+            </TouchableOpacity>
             <TouchableOpacity
               style={styles.iconBtn}
               onPress={() => router.push("/(tabs)/reports")}

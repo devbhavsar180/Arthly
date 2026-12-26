@@ -96,10 +96,11 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   };
 
   const colors = THEME_COLORS[theme];
+  // Light theme shows green-background logo (logo-dark.png); Dark theme shows cream logo (logo-light.png)
   const logoSource =
     theme === "dark"
-      ? require("../../assets/logo-dark.png")
-      : require("../../assets/logo-light.png");
+      ? require("../../assets/logo-light.png")
+      : require("../../assets/logo-dark.png");
 
   return (
     <ThemeContext.Provider value={{ theme, colors, logoSource, setTheme, toggleTheme }}>
@@ -114,7 +115,7 @@ export function useTheme() {
     return {
       theme: "dark" as ThemeMode,
       colors: THEME_COLORS.dark,
-      logoSource: require("../../assets/logo-dark.png"),
+      logoSource: require("../../assets/logo-light.png"),
       setTheme: () => {},
       toggleTheme: () => {},
     };
