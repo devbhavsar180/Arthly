@@ -21,6 +21,7 @@ from app.services.arthly_ai import (
     MAX_USER_MESSAGES_PER_CONVERSATION,
     ArthlyAIService,
 )
+from app.services.groq_ai import enhance_reply_with_groq
 
 router = APIRouter(prefix="/ai", tags=["Arthly AI Assistant"])
 
@@ -241,6 +242,36 @@ def send_message(
         currency_symbol=currency_symbol,
     )
     resolved_lang = ai_result["language"]
+    ai_meta = dict(ai_result.get("metadata") or {})
+    final_content = ai_result["content"]
+
+    # Optional Groq natural-language enhancement grounded strictly in SQL-verified figures
+    if ai_result["intent"] not in ("add_transaction", "unsupported"):
+        recent_rows = (
+            db.query(AIMessage.role, AIMessage.content)
+            .filter(AIMessage.conversation_id == conv.id, AIMessage.user_id == current_user.id)
+            .order_by(AIMessage.created_at.desc())
+            .limit(4)
+            .all()
+        )
+        recent_history = [{"role": r, "content": c} for r, c in reversed(recent_rows)]
+        groq_text, groq_model = enhance_reply_with_groq(
+            question=text,
+            base_reply=final_content,
+            intent=ai_result["intent"],
+            language=resolved_lang,
+            metadata=ai_meta,
+            currency_symbol=currency_symbol,
+            recent_history=recent_history,
+        )
+        if groq_text:
+            final_content = groq_text
+            ai_meta["ai_engine"] = "groq"
+            ai_meta["ai_model"] = groq_model
+        else:
+            ai_meta["ai_engine"] = "sql-local"
+    else:
+        ai_meta["ai_engine"] = "sql-local"
 
     now = _utcnow()
     # Store user message
@@ -262,10 +293,10 @@ def send_message(
         conversation_id=conv.id,
         user_id=current_user.id,
         role="assistant",
-        content=ai_result["content"],
+        content=final_content,
         language=resolved_lang,
         intent=ai_result["intent"],
-        metadata_json=ai_result.get("metadata"),
+        metadata_json=ai_meta,
         created_at=assistant_time,
     )
     db.add(assistant_msg)

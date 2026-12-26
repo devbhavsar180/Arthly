@@ -655,3 +655,37 @@ def test_screenshot_payment_status_amount_ranking_and_preprocessing(client: Test
         assert data["requires_attention"] is True
 
 
+def test_financial_advice_intent_and_groq_fallback(client: TestClient):
+    _, headers = _register_user(client)
+    cats = client.get("/api/v1/categories", headers=headers).json()
+    food_id = next(c["id"] for c in cats if c["name"] == "Food")
+    salary_id = next(c["id"] for c in cats if c["name"] == "Monthly Salary")
+
+    from datetime import date
+    today_iso = date.today().isoformat()
+    client.post(
+        "/api/v1/transactions",
+        headers=headers,
+        json={"transaction_type": "INCOME", "title": "Salary", "amount": 50000.0, "category_id": salary_id, "transaction_date": today_iso},
+    )
+    client.post(
+        "/api/v1/transactions",
+        headers=headers,
+        json={"transaction_type": "EXPENSE", "title": "Dining", "amount": 12000.0, "category_id": food_id, "payment_mode": "UPI", "transaction_date": today_iso},
+    )
+
+    conv = client.post("/api/v1/ai/conversations", headers=headers, json={}).json()
+    res = client.post(
+        f"/api/v1/ai/conversations/{conv['id']}/messages",
+        headers=headers,
+        json={"content": "How can I save more money this month?"},
+    )
+    assert res.status_code == 200
+    msg = res.json()["assistant_message"]
+    assert msg["intent"] == "financial_advice"
+    assert "50,000.00" in msg["content"]
+    assert "12,000.00" in msg["content"]
+    assert msg["metadata_json"]["ai_engine"] == "sql-local"
+
+
+

@@ -51,6 +51,11 @@ class Settings(BaseSettings):
     OPENAI_API_KEY: str = ""
     OCR_SPACE_API_KEY: str = ""
 
+    # Optional Groq LLM API for natural conversational Arthly AI responses
+    # (Always grounded strictly in SQL-verified Arthly database figures; falls back cleanly if unset.)
+    GROQ_API_KEY: str = ""
+    GROQ_MODEL: str = "qwen/qwen3.8-27b"
+
     # Optional Admin Bootstrap (set via environment variables in deployment)
     ADMIN_BOOTSTRAP_EMAIL: str = ""
     ADMIN_BOOTSTRAP_PASSWORD: str = ""

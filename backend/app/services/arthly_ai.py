@@ -472,6 +472,19 @@ def detect_intent(text: str, user_category_names: list[str]) -> str:
     if any(w in low for w in ("compare", "comparison", "difference between", "vs ", "versus", "tulna", "સરખામણી", "તુલના", "तुलना")):
         return "compare_months"
 
+    # Personal finance advice / coaching (uses real SQL snapshot + Groq when enabled)
+    if any(
+        p in low
+        for p in (
+            "how can i save", "how to save", "saving tips", "save more", "reduce expense",
+            "reduce my expense", "cut down", "cut expense", "budget tip", "budget plan",
+            "financial advice", "money advice", "financial health", "suggestion", "suggestions",
+            "tips to save", "bachat kaise", "bachat ke upay", "bachat kevi rite",
+            "બચત કેવી રીતે", "સલાહ", "बचत कैसे", "सलाह",
+        )
+    ):
+        return "financial_advice"
+
     # Check merchant-specific spend query BEFORE generic expense summary
     merchant, _ = _detect_merchant_in_query(text)
     if merchant and any(
@@ -904,6 +917,45 @@ class ArthlyAIService:
                     f"• Amount: {_fmt_inr(amt_val, currency_symbol)}\n"
                     f"• Category: {resolved_cat_name}\n"
                     f"• Date: {date_disp}"
+                )
+            return {"content": reply, "language": lang, "intent": intent, "metadata": meta}
+
+        # --- Financial Advice (Real SQL Snapshot + optional Groq coaching) ---
+        if intent == "financial_advice":
+            totals = cls._sql_period_totals(db, user_id, start, end)
+            top_cats = cls._sql_category_breakdown(db, user_id, start, end)[:5]
+            meta["financial_snapshot"] = {
+                "period": period,
+                "income": totals["income"],
+                "expenses": totals["expenses"],
+                "savings": totals["savings"],
+                "savings_rate": totals["savings_rate"],
+                "top_categories": top_cats,
+            }
+            if totals["total_count"] == 0:
+                return {"content": cls._msg_no_data(lang, period, has_any), "language": lang, "intent": intent, "metadata": meta}
+
+            top_line = ", ".join(f"{c['category']} ({_fmt_inr(c['amount'], currency_symbol)}, {c['percentage']}%)" for c in top_cats[:3])
+            if lang == "gu":
+                reply = (
+                    f"{period} ના તમારા વાસ્તવિક ડેટા પરથી:\n"
+                    f"• આવક: {_fmt_inr(totals['income'], currency_symbol)} | ખર્ચ: {_fmt_inr(totals['expenses'], currency_symbol)} | બચત: {_fmt_inr(totals['savings'], currency_symbol)} ({totals['savings_rate']}%)\n"
+                    + (f"• સૌથી વધુ ખર્ચ: {top_line}\n" if top_line else "")
+                    + "સૂચન: તમારી મુખ્ય કેટેગરીમાં 10% બચત કરવાનું લક્ષ્ય રાખો અને તેના માટે માસિક બજેટ સેટ કરો."
+                )
+            elif lang == "hi":
+                reply = (
+                    f"{period} के आपके वास्तविक डेटा के आधार पर:\n"
+                    f"• आय: {_fmt_inr(totals['income'], currency_symbol)} | खर्च: {_fmt_inr(totals['expenses'], currency_symbol)} | बचत: {_fmt_inr(totals['savings'], currency_symbol)} ({totals['savings_rate']}%)\n"
+                    + (f"• प्रमुख खर्च: {top_line}\n" if top_line else "")
+                    + "सुझाव: अपनी सबसे बड़ी खर्च श्रेणी में 10% कटौती का लक्ष्य रखें और मासिक बजट सेट करें।"
+                )
+            else:
+                reply = (
+                    f"Based on your real Arthly data for {period}:\n"
+                    f"• Income: {_fmt_inr(totals['income'], currency_symbol)} | Expenses: {_fmt_inr(totals['expenses'], currency_symbol)} | Savings: {_fmt_inr(totals['savings'], currency_symbol)} ({totals['savings_rate']}%)\n"
+                    + (f"• Top categories: {top_line}\n" if top_line else "")
+                    + "Tip: Focus on trimming your top spending category by 10% and setting a monthly budget limit in Arthly."
                 )
             return {"content": reply, "language": lang, "intent": intent, "metadata": meta}
 
