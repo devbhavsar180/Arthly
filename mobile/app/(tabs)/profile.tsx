@@ -476,7 +476,7 @@ function ShortcutRow({
 const createStyles = (colors: AppThemeColors) =>
   StyleSheet.create({
     safe: { flex: 1, backgroundColor: colors.ivory },
-    scroll: { padding: 16, paddingBottom: 36, gap: 12 },
+    scroll: { padding: 16, paddingBottom: 104, gap: 12 },
     headerCard: {
       flexDirection: "row",
       alignItems: "center",

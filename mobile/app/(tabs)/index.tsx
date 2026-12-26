@@ -400,7 +400,7 @@ export default function HomeDashboardScreen() {
 const createStyles = (colors: AppThemeColors) =>
   StyleSheet.create({
     safe: { flex: 1, backgroundColor: colors.ivory },
-    scroll: { padding: 16, paddingBottom: 32, gap: 14 },
+    scroll: { padding: 16, paddingBottom: 104, gap: 14 },
     topRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
     brandBadge: {
       fontSize: 10,
