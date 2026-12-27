@@ -16,7 +16,7 @@ export function QuickAddModal({
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   const goTo = (
-    path: "/screenshot-import" | "/voice-entry" | "/add-expense" | "/add-income" | "/reconciliation"
+    path: "/pay-track" | "/screenshot-import" | "/voice-entry" | "/add-expense" | "/add-income" | "/reconciliation"
   ) => {
     onClose();
     setTimeout(() => router.push(path), 120);
@@ -29,6 +29,17 @@ export function QuickAddModal({
           <View style={styles.handle} />
           <Text style={styles.heading}>Quick Action</Text>
           <Text style={styles.subheading}>Choose how you want to record or verify activity</Text>
+
+          <TouchableOpacity style={styles.actionRow} onPress={() => goTo("/pay-track")}>
+            <View style={[styles.iconCircle, { backgroundColor: colors.sageSoft }]}>
+              <Ionicons name="qr-code-outline" size={22} color={colors.sage} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.actionTitle}>Pay &amp; Track (Scan UPI QR)</Text>
+              <Text style={styles.actionSub}>Scan QR, pay via Google Pay &amp; auto-track</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={colors.textLight} />
+          </TouchableOpacity>
 
           <TouchableOpacity style={styles.actionRow} onPress={() => goTo("/screenshot-import")}>
             <View style={[styles.iconCircle, { backgroundColor: colors.brandSoft }]}>

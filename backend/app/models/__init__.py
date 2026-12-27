@@ -24,6 +24,11 @@ from app.models.reconciliation import (
 )
 from app.models.transaction import Transaction
 from app.models.user import PasswordResetToken, User, UserSettings
+from app.payment_intelligence.models import (
+    ArthlyMerchantMapping,
+    ArthlyPaymentEvent,
+    ArthlyUpiTransaction,
+)
 
 __all__ = [
     "User",
@@ -51,4 +56,7 @@ __all__ = [
     "SystemActivityLog",
     "AIConversation",
     "AIMessage",
+    "ArthlyUpiTransaction",
+    "ArthlyMerchantMapping",
+    "ArthlyPaymentEvent",
 ]

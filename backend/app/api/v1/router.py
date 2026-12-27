@@ -16,6 +16,7 @@ from app.api.v1 import (
     transactions,
     voice,
 )
+from app.payment_intelligence.router import router as payments_router
 
 api_router = APIRouter()
 api_router.include_router(auth.router)
@@ -31,4 +32,5 @@ api_router.include_router(settings.router)
 api_router.include_router(voice.router)
 api_router.include_router(reconciliation.router)
 api_router.include_router(ai_chat.router)
+api_router.include_router(payments_router)
 api_router.include_router(admin.router)

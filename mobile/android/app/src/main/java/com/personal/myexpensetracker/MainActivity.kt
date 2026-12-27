@@ -31,6 +31,11 @@ class MainActivity : ReactActivity() {
     ShareIntentModule.handleIntent(this, intent)
   }
 
+  override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+    super.onActivityResult(requestCode, resultCode, data)
+    UpiIntentModule.handleActivityResult(requestCode, resultCode, data)
+  }
+
   /**
    * Returns the name of the main component registered from JavaScript. This is used to schedule
    * rendering of the component.
