@@ -96,6 +96,7 @@ export default function PayTrackScannerScreen() {
           suggestedCategoryId: parsed.suggested_category_id || "",
           suggestedCategoryName: parsed.suggested_category_name || "",
           categoryConfidence: String(parsed.category_confidence || 0),
+          rawQr: data,
         },
       });
     } catch {
@@ -115,6 +116,7 @@ export default function PayTrackScannerScreen() {
           suggestedCategoryId: "",
           suggestedCategoryName: "",
           categoryConfidence: "0",
+          rawQr: data,
         },
       });
     } finally {

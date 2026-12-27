@@ -65,6 +65,7 @@ def prepare_intent(
             transaction_note=payload.transaction_note,
             payment_method=payload.payment_method,
             idempotency_key=payload.idempotency_key,
+            raw_qr=payload.raw_qr,
         )
         return PrepareIntentResponse(**res)
     except ValueError as exc:

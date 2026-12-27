@@ -68,6 +68,7 @@ export const payTrackApi = {
     transaction_note?: string | null;
     payment_method?: string;
     idempotency_key?: string;
+    raw_qr?: string | null;
   }) =>
     payRequest<PrepareIntentResponse>("/payments/prepare-intent", {
       method: "POST",

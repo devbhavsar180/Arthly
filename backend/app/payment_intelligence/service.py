@@ -141,6 +141,7 @@ def prepare_upi_intent(
     transaction_note: str | None,
     payment_method: str,
     idempotency_key: str | None,
+    raw_qr: str | None = None,
 ) -> dict[str, Any]:
     key = (idempotency_key or uuid.uuid4().hex).strip()[:64]
     existing = (
@@ -179,6 +180,7 @@ def prepare_upi_intent(
             currency=currency,
             merchant_code=merchant_code,
             transaction_note=transaction_note,
+            raw_qr=raw_qr,
         )
         return {
             "upi_transaction_id": existing.id,
@@ -234,6 +236,7 @@ def prepare_upi_intent(
         currency=currency,
         merchant_code=merchant_code,
         transaction_note=transaction_note,
+        raw_qr=raw_qr,
     )
     logger.info("UPI intent prepared id=%s status=INITIATED", rec.id)
     return {

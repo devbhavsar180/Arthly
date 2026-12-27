@@ -132,20 +132,62 @@ def build_upi_intent_uri(
     merchant_upi_id: str,
     merchant_name: str,
     amount: Decimal,
-    transaction_reference: str,
+    transaction_reference: str,  # kept for signature compatibility; NEVER injected unsigned!
     currency: str = "INR",
     merchant_code: str | None = None,
     transaction_note: str | None = None,
+    raw_qr: str | None = None,
 ) -> str:
-    """Build a properly URL-encoded NPCI `upi://pay` intent URI."""
+    """Build a safe NPCI `upi://pay` intent URI without triggering anti-fraud limit blocks.
+
+    Rules:
+    - If `raw_qr` is an original `upi://pay?...` QR string, preserve signed/merchant
+      parameters (`mode`, `orgid`, `sign`, `mc`, `tr`, `mid`, `msid`, `mtid`, `purpose`, `url`)
+      verbatim and only supply `am` if missing or updated.
+    - NEVER inject a synthetic unsigned `tr=ART...` reference (Google Pay / NPCI flags
+      unsigned external `tr=` params as high-risk and rejects them with 'UPI limit exceeded').
+    """
+    _ = transaction_reference  # tracked internally in DB only
+    raw = (raw_qr or "").strip()
+    if raw.lower().startswith("upi://pay?"):
+        try:
+            query_str = raw.split("?", 1)[1]
+            # Preserve exact parameter order & original encoding except adding/replacing `am`
+            raw_pairs: list[tuple[str, str]] = []
+            seen_keys: set[str] = set()
+            for item in query_str.split("&"):
+                if "=" not in item:
+                    continue
+                k, v = item.split("=", 1)
+                k_low = k.strip().lower()
+                if not k_low or not v:
+                    continue
+                seen_keys.add(k_low)
+                if k_low == "am":
+                    # Only keep original `am` if dynamic QR already provided it; else replace below
+                    raw_pairs.append((k, f"{amount.quantize(Decimal('0.01'))}"))
+                else:
+                    raw_pairs.append((k, v))
+            if "pa" in seen_keys:
+                if "am" not in seen_keys:
+                    raw_pairs.append(("am", f"{amount.quantize(Decimal('0.01'))}"))
+                if "cu" not in seen_keys:
+                    raw_pairs.append(("cu", quote((currency or "INR").upper()[:8], safe="")))
+                if "tn" not in seen_keys and transaction_note and transaction_note.strip():
+                    raw_pairs.append(("tn", quote(transaction_note.strip()[:80], safe="")))
+                return "upi://pay?" + "&".join(f"{k}={v}" for k, v in raw_pairs)
+        except Exception:
+            pass
+
+    # Clean minimal URI fallback (NO synthetic unsigned `tr=`!)
     parts = [
         f"pa={quote(merchant_upi_id.strip(), safe='@._-')}",
         f"pn={quote((merchant_name or 'Merchant').strip()[:80], safe='')}",
     ]
-    if merchant_code and merchant_code.strip():
+    if merchant_code and merchant_code.strip() and merchant_code.strip() != "0000":
         parts.append(f"mc={quote(merchant_code.strip()[:16], safe='')}")
-    parts.append(f"tr={quote(transaction_reference.strip()[:64], safe='-_')}")
-    parts.append(f"tn={quote((transaction_note or f'Payment to {merchant_name}').strip()[:80], safe='')}")
+    if transaction_note and transaction_note.strip():
+        parts.append(f"tn={quote(transaction_note.strip()[:80], safe='')}")
     parts.append(f"am={amount.quantize(Decimal('0.01'))}")
     parts.append(f"cu={quote((currency or 'INR').upper()[:8], safe='')}")
     return "upi://pay?" + "&".join(parts)

@@ -42,6 +42,7 @@ class PrepareIntentRequest(BaseModel):
     transaction_note: str | None = Field(default=None, max_length=120)
     payment_method: str = Field(default="Google Pay", max_length=48)
     idempotency_key: str | None = Field(default=None, max_length=64)
+    raw_qr: str | None = Field(default=None, max_length=2048)
 
 
 class PrepareIntentResponse(BaseModel):

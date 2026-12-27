@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
+  Clipboard,
   KeyboardAvoidingView,
   NativeModules,
   Platform,
@@ -40,6 +41,7 @@ export default function PayTrackPreviewScreen() {
     suggestedCategoryId?: string;
     suggestedCategoryName?: string;
     categoryConfidence?: string;
+    rawQr?: string;
   }>();
 
   const merchantName = params.merchantName || "Merchant";
@@ -95,6 +97,7 @@ export default function PayTrackPreviewScreen() {
         transaction_note: note.trim() || null,
         payment_method: selectedAppName,
         idempotency_key: idemKeyRef.current,
+        raw_qr: params.rawQr || null,
       });
 
       if (Platform.OS !== "android" || !UpiIntentModule?.launchUpiPayment) {
@@ -277,8 +280,38 @@ export default function PayTrackPreviewScreen() {
             )}
           </TouchableOpacity>
 
+          <View style={styles.fallbackRow}>
+            <TouchableOpacity
+              style={styles.fallbackBtn}
+              onPress={() => {
+                if (merchantUpiId) {
+                  try {
+                    Clipboard.setString(merchantUpiId);
+                  } catch {
+                    // ignore
+                  }
+                  Alert.alert(
+                    "UPI ID Copied",
+                    `Copied "${merchantUpiId}". Pay directly in Google Pay, then share the receipt screenshot to Arthly!`
+                  );
+                }
+              }}
+            >
+              <Ionicons name="copy-outline" size={15} color={colors.brand} />
+              <Text style={styles.fallbackBtnText}>Copy UPI ID</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.fallbackBtn}
+              onPress={() => router.push("/screenshot-import")}
+            >
+              <Ionicons name="image-outline" size={15} color={colors.brand} />
+              <Text style={styles.fallbackBtnText}>Import Screenshot</Text>
+            </TouchableOpacity>
+          </View>
+
           <Text style={styles.securityNote}>
             You will complete PIN entry inside {selectedAppName}. Arthly never sees your PIN or bank password.
+            {"\n"}Tip: If Google Pay shows &quot;UPI limit exceeded&quot; on small amounts, try PhonePe/Paytm or tap Copy UPI ID above and share the payment screenshot after paying.
           </Text>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -397,5 +430,19 @@ const createStyles = (colors: AppThemeColors) =>
       marginTop: 4,
     },
     payBtnText: { color: "#fff", fontSize: 15, fontWeight: "800" },
+    fallbackRow: { flexDirection: "row", gap: 8 },
+    fallbackBtn: {
+      flex: 1,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 6,
+      paddingVertical: 11,
+      borderRadius: 12,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    fallbackBtnText: { fontSize: 12, fontWeight: "700", color: colors.brand },
     securityNote: { fontSize: 11, color: colors.textLight, textAlign: "center", lineHeight: 16 },
   });

@@ -145,8 +145,29 @@ def test_prepare_intent_callback_confirm_learning_and_dashboard_sync(client: Tes
     assert p1.status_code == 201, p1.text
     d1 = p1.json()
     assert d1["upi_uri"].startswith("upi://pay?")
+    # Must NOT inject fake unsigned tr=ART... reference into intent URI
+    assert "tr=ART" not in d1["upi_uri"]
     assert d1["payment_status"] == "INITIATED"
     assert d1["verification_status"] == "UNVERIFIED_CALLBACK"
+
+    # When raw_qr carries signed merchant params, preserve orgid/mode/sign/tr verbatim!
+    signed_qr = "upi://pay?pa=paytmqr28100505@paytm&pn=DemoShop&mc=5411&orgid=159002&mode=02&sign=MEUCIQABC&tr=ORIG999&cu=INR"
+    ps = client.post(
+        "/api/v1/payments/prepare-intent",
+        headers=headers,
+        json={
+            "merchant_name": "DemoShop",
+            "merchant_upi_id": "paytmqr28100505@paytm",
+            "merchant_code": "5411",
+            "amount": 50.0,
+            "raw_qr": signed_qr,
+        },
+    ).json()
+    assert "orgid=159002" in ps["upi_uri"]
+    assert "mode=02" in ps["upi_uri"]
+    assert "sign=MEUCIQABC" in ps["upi_uri"]
+    assert "tr=ORIG999" in ps["upi_uri"]
+    assert "am=50.00" in ps["upi_uri"]
 
     p2 = client.post(
         "/api/v1/payments/prepare-intent",
