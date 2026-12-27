@@ -20,6 +20,7 @@ from app.payment_intelligence.category_engine import (
 from app.payment_intelligence.models import ArthlyPaymentEvent, ArthlyUpiTransaction
 from app.payment_intelligence.qr_parser import (
     build_upi_intent_uri,
+    build_upi_no_amount_uri,
     is_likely_personal_vpa,
     normalize_payment_status,
     parse_upi_callback_string,
@@ -182,9 +183,15 @@ def prepare_upi_intent(
             transaction_note=transaction_note,
             raw_qr=raw_qr,
         )
+        upi_uri_no_amount = build_upi_no_amount_uri(
+            merchant_upi_id=vpa_clean,
+            merchant_name=display_name,
+            currency=currency,
+        )
         return {
             "upi_transaction_id": existing.id,
             "upi_uri": upi_uri,
+            "upi_uri_no_amount": upi_uri_no_amount,
             "transaction_reference": tx_ref,
             "idempotency_key": key,
             "payment_status": existing.payment_status,
@@ -238,10 +245,16 @@ def prepare_upi_intent(
         transaction_note=transaction_note,
         raw_qr=raw_qr,
     )
+    upi_uri_no_amount = build_upi_no_amount_uri(
+        merchant_upi_id=vpa_clean,
+        merchant_name=display_name,
+        currency=currency,
+    )
     logger.info("UPI intent prepared id=%s status=INITIATED", rec.id)
     return {
         "upi_transaction_id": rec.id,
         "upi_uri": upi_uri,
+        "upi_uri_no_amount": upi_uri_no_amount,
         "transaction_reference": tx_ref,
         "idempotency_key": key,
         "payment_status": rec.payment_status,

@@ -48,6 +48,7 @@ class PrepareIntentRequest(BaseModel):
 class PrepareIntentResponse(BaseModel):
     upi_transaction_id: str
     upi_uri: str
+    upi_uri_no_amount: str | None = None
     transaction_reference: str
     idempotency_key: str
     payment_status: PaymentStatus

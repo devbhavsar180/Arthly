@@ -30,7 +30,7 @@ from app.services.screenshot_ocr import (
 router = APIRouter(prefix="/screenshots", tags=["Payment Screenshot AI/OCR"])
 
 
-def _to_screenshot_out(rec: PaymentScreenshot) -> ScreenshotOut:
+def _to_screenshot_out(rec: PaymentScreenshot, payment_status_override: str | None = None) -> ScreenshotOut:
     return ScreenshotOut(
         id=rec.id,
         filename=rec.filename,
@@ -42,7 +42,7 @@ def _to_screenshot_out(rec: PaymentScreenshot) -> ScreenshotOut:
         extracted_time=getattr(rec, "extracted_time", None),
         transaction_type=getattr(rec, "transaction_type", None) or "EXPENSE",
         payment_mode=getattr(rec, "payment_mode", None),
-        payment_status=detect_payment_status(rec.raw_ocr_text or ""),
+        payment_status=payment_status_override or detect_payment_status(rec.raw_ocr_text or ""),
         extracted_category=rec.extracted_category,
         payment_description=rec.payment_description,
         raw_ocr_text=rec.raw_ocr_text,
@@ -91,7 +91,7 @@ async def analyze_payment_screenshot(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
 
     return ScreenshotAnalyzeResponse(
-        screenshot=_to_screenshot_out(res["screenshot"]),
+        screenshot=_to_screenshot_out(res["screenshot"], payment_status_override=res.get("payment_status")),
         requires_attention=res["requires_attention"],
         date_was_extracted=res["date_was_extracted"],
         available_categories=SCREENSHOT_CATEGORIES,

@@ -351,6 +351,8 @@ _GENERIC_MERCHANT_NAMES = {
 _CACHE_LOCK = threading.Lock()
 _OCR_TEXT_CACHE: OrderedDict[str, str] = OrderedDict()
 _OCR_CACHE_MAX = 256
+_GROQ_RESULT_CACHE: OrderedDict[str, dict[str, Any]] = OrderedDict()
+_GROQ_CACHE_MAX = 256
 _MERCHANT_CACHE: OrderedDict[str, tuple[str | None, str]] = OrderedDict()
 _MERCHANT_CACHE_MAX = 512
 
@@ -900,6 +902,137 @@ def _has_sufficient_details(parsed: dict[str, Any]) -> bool:
     return bool(parsed.get("amount") is not None and not parsed.get("amount_ambiguous") and parsed.get("merchant_name"))
 
 
+def _normalize_groq_extraction(
+    raw_groq: dict[str, Any],
+    *,
+    filename: str = "",
+    client_ocr_text: str | None = None,
+) -> dict[str, Any]:
+    """Validate Groq Vision JSON and enforce deterministic Arthly merchant/category rules."""
+    raw_merchant = str(raw_groq.get("merchant_name") or "").strip() or None
+    if raw_merchant and raw_merchant.lower() in _GENERIC_MERCHANT_NAMES:
+        raw_merchant = None
+    summary = str(raw_groq.get("summary_text") or "").strip()
+    extra_text = "\n".join(p for p in (raw_merchant or "", summary, client_ocr_text or "", filename) if p)
+
+    # Strictly enforce Arthly merchant rules (Zepto/Blinkit/Instamart -> Groceries, Rapido/Uber/Ola -> Travel!)
+    canonical_merchant, rule_category = detect_merchant_and_category(raw_merchant or "", extra_text)
+    merchant = canonical_merchant or raw_merchant
+
+    groq_cat = str(raw_groq.get("category") or "").strip()
+    if rule_category != "Others":
+        category = rule_category
+    elif groq_cat in SCREENSHOT_CATEGORIES:
+        category = groq_cat
+    else:
+        category = "Others"
+    # Final hard safety rule: Rapido is NEVER Groceries
+    if merchant and "rapido" in merchant.lower():
+        merchant = "Rapido"
+        category = "Travel"
+
+    # Validate amount safely
+    amount: float | None = None
+    amount_ambiguous = bool(raw_groq.get("amount_ambiguous", False))
+    raw_amt = raw_groq.get("amount")
+    if not amount_ambiguous and raw_amt is not None:
+        try:
+            amt_val = round(float(str(raw_amt).replace(",", "").replace("₹", "").strip()), 2)
+            if 0 < amt_val <= 10_000_000:
+                amount = amt_val
+        except (ValueError, TypeError):
+            amount = None
+
+    # Validate date
+    tx_date: date | None = None
+    raw_date = str(raw_groq.get("transaction_date") or "").strip()
+    if raw_date:
+        for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y"):
+            try:
+                tx_date = datetime.strptime(raw_date, fmt).date()
+                break
+            except ValueError:
+                continue
+
+    tx_time = str(raw_groq.get("transaction_time") or "").strip()[:32] or None
+    raw_type = str(raw_groq.get("transaction_type") or "EXPENSE").upper().strip()
+    tx_type = "INCOME" if raw_type == "INCOME" else "EXPENSE"
+
+    raw_status = str(raw_groq.get("payment_status") or "UNKNOWN").upper().strip()
+    payment_status = raw_status if raw_status in ("SUCCESS", "FAILED", "PENDING", "REFUNDED", "UNKNOWN") else "UNKNOWN"
+
+    raw_app = str(raw_groq.get("payment_app") or "").strip()
+    payment_app = raw_app if raw_app in ("Google Pay", "PhonePe", "Paytm", "Amazon Pay", "BHIM UPI", "CRED", "Navi UPI", "MobiKwik", "UPI") else _detect_payment_app(extra_text, filename)
+
+    raw_mode = str(raw_groq.get("payment_mode") or "").strip()
+    payment_mode = raw_mode if raw_mode in ("UPI", "Credit Card", "Debit Card", "Cash") else _detect_payment_mode(extra_text)
+
+    tx_id = str(raw_groq.get("upi_transaction_id") or "").strip()[:128] or None
+    if tx_id and tx_id.lower() in ("null", "none", "n/a", "na"):
+        tx_id = None
+
+    action_word = "Received via" if tx_type == "INCOME" else "Paid via"
+    prep_word = "from" if tx_type == "INCOME" else "to"
+    desc_parts = [f"{action_word} {payment_app}"]
+    if merchant:
+        desc_parts.append(f"{prep_word} {merchant}")
+    if tx_time:
+        desc_parts.append(f"at {tx_time}")
+    if tx_id:
+        desc_parts.append(f"(Ref: {tx_id})")
+    description = " ".join(desc_parts)
+
+    # Confidence scoring
+    try:
+        model_conf = float(raw_groq.get("confidence") or 0.0)
+    except (ValueError, TypeError):
+        model_conf = 0.0
+    score = max(0.0, min(1.0, model_conf))
+    if amount is not None and not amount_ambiguous and merchant:
+        score = max(score, 0.85 if canonical_merchant else 0.78)
+    if amount_ambiguous or amount is None:
+        score = min(score, 0.45)
+
+    confirmation_message = None
+    if payment_status == "FAILED":
+        confirmation_message = (
+            "WARNING: This screenshot shows a FAILED or cancelled payment. "
+            "Do NOT save it unless money was actually debited from your account."
+        )
+    elif payment_status == "PENDING":
+        confirmation_message = (
+            "This payment is still PENDING/processing. Please verify final bank status before saving."
+        )
+    elif amount_ambiguous:
+        confirmation_message = "Multiple amounts were detected in this screenshot. Please confirm the exact transaction amount before saving."
+    elif amount is None:
+        confirmation_message = "Could not clearly detect the transaction amount. Please enter and confirm the amount before saving."
+    elif not merchant:
+        confirmation_message = "Merchant name could not be identified clearly. Please verify before saving."
+
+    status_tag = f"Payment Status: {payment_status}" if payment_status != "UNKNOWN" else ""
+    raw_summary = "\n".join(p for p in (summary or description, status_tag) if p)
+
+    return {
+        "amount": amount,
+        "amount_ambiguous": amount_ambiguous,
+        "transaction_date": tx_date or date.today(),
+        "transaction_time": tx_time,
+        "transaction_type": tx_type,
+        "payment_mode": payment_mode,
+        "payment_status": payment_status,
+        "date_was_extracted": tx_date is not None,
+        "merchant_name": merchant,
+        "transaction_id": tx_id,
+        "payment_app": payment_app,
+        "payment_description": description,
+        "category": category,
+        "raw_ocr_text": raw_summary,
+        "confidence": round(min(1.0, score), 2),
+        "confirmation_message": confirmation_message,
+    }
+
+
 def analyze_screenshot_and_check_duplicates(
     db: Session,
     user_id: str,
@@ -908,7 +1041,7 @@ def analyze_screenshot_and_check_duplicates(
     image_bytes: bytes,
     client_ocr_text: str | None = None,
 ) -> dict[str, Any]:
-    """Run fast, local-only OCR & merchant detection, check duplicates, and save PENDING_REVIEW record."""
+    """Run fast Groq Vision (when configured) with local OCR fallback, enforce merchant rules, and check duplicates."""
     started = time.perf_counter()
     file_hash = compute_sha256(image_bytes)
 
@@ -919,7 +1052,7 @@ def analyze_screenshot_and_check_duplicates(
     except Exception:
         raise ValueError("Uploaded file is not a valid image (PNG, JPG, WEBP supported).")
 
-    # 2. Fast-path text assembly: avoid running slow OCR more than once or unnecessarily
+    # 2. Fast-path text assembly: avoid running Vision/OCR when clear text hint is already provided
     ocr_chunks: list[str] = []
     if client_ocr_text and client_ocr_text.strip():
         ocr_chunks.append(client_ocr_text.strip())
@@ -931,19 +1064,44 @@ def analyze_screenshot_and_check_duplicates(
     combined_text = "\n".join(ocr_chunks).strip()
     extracted = parse_upi_ocr_text(combined_text, filename=filename)
 
-    # Only invoke local image OCR if we don't already have clear merchant + amount
+    # 2A. Primary fast AI Vision path via Groq (skips slow CPU Tesseract completely!)
     if not _has_sufficient_details(extracted):
-        cached_ocr = _cache_get(_OCR_TEXT_CACHE, file_hash)
-        if cached_ocr is not None:
-            local_text = cached_ocr
+        cached_groq = _cache_get(_GROQ_RESULT_CACHE, file_hash)
+        if cached_groq is not None and not (client_ocr_text and client_ocr_text.strip()):
+            extracted = dict(cached_groq)
         else:
-            local_text = _run_fast_local_ocr(image_bytes)
-            if local_text:
-                _cache_set(_OCR_TEXT_CACHE, file_hash, local_text, _OCR_CACHE_MAX)
-        if local_text:
-            ocr_chunks.append(local_text)
-            combined_text = "\n".join(ocr_chunks).strip()
-            extracted = parse_upi_ocr_text(combined_text, filename=filename)
+            try:
+                from app.services.groq_ai import analyze_screenshot_with_groq
+
+                groq_raw = analyze_screenshot_with_groq(
+                    image_bytes,
+                    client_ocr_text=client_ocr_text,
+                    filename=filename,
+                )
+            except Exception:
+                groq_raw = None
+
+            if groq_raw:
+                extracted = _normalize_groq_extraction(
+                    groq_raw,
+                    filename=filename,
+                    client_ocr_text=client_ocr_text,
+                )
+                if not (client_ocr_text and client_ocr_text.strip()):
+                    _cache_set(_GROQ_RESULT_CACHE, file_hash, dict(extracted), _GROQ_CACHE_MAX)
+            else:
+                # 2B. Fallback to fast local OCR (Tesseract/RapidOCR) when Groq is unset or unreachable
+                cached_ocr = _cache_get(_OCR_TEXT_CACHE, file_hash)
+                if cached_ocr is not None:
+                    local_text = cached_ocr
+                else:
+                    local_text = _run_fast_local_ocr(image_bytes)
+                    if local_text:
+                        _cache_set(_OCR_TEXT_CACHE, file_hash, local_text, _OCR_CACHE_MAX)
+                if local_text:
+                    ocr_chunks.append(local_text)
+                    combined_text = "\n".join(ocr_chunks).strip()
+                    extracted = parse_upi_ocr_text(combined_text, filename=filename)
 
     # 3. Efficient duplicate detection (uses indexed user_id + file_hash / external_ref_id / amount+date)
     is_duplicate = False

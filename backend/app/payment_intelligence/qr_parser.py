@@ -127,6 +127,44 @@ def parse_upi_qr(raw_qr: str) -> dict[str, Any]:
     }
 
 
+def _extract_raw_param(query_str: str, key: str) -> str | None:
+    target = key.lower()
+    for item in query_str.split("&"):
+        if "=" not in item:
+            continue
+        k, v = item.split("=", 1)
+        if k.strip().lower() == target and v:
+            return unquote_plus(v).strip()
+    return None
+
+
+def _clean_upi_note(note: str | None) -> str | None:
+    if not note:
+        return None
+    cleaned = re.sub(r"[^A-Za-z0-9 .,_\-/]", "", note).strip()
+    return cleaned[:40] if cleaned else None
+
+
+def build_upi_no_amount_uri(
+    *,
+    merchant_upi_id: str,
+    merchant_name: str,
+    currency: str = "INR",
+) -> str:
+    """Minimal NPCI UPI URI with NO amount, NO `tr=`, NO `mc=`, and NO `sign=`.
+
+    Some personal VPAs trigger Google Pay's 'UPI limit exceeded' block when an
+    external app pre-fills `am=` or merchant metadata. Letting the user enter the
+    amount inside Google Pay avoids that block.
+    """
+    parts = [
+        f"pa={quote(merchant_upi_id.strip(), safe='@._-')}",
+        f"pn={quote((merchant_name or 'Merchant').strip()[:60], safe='')}",
+        f"cu={quote((currency or 'INR').upper()[:8], safe='')}",
+    ]
+    return "upi://pay?" + "&".join(parts)
+
+
 def build_upi_intent_uri(
     *,
     merchant_upi_id: str,
@@ -138,57 +176,50 @@ def build_upi_intent_uri(
     transaction_note: str | None = None,
     raw_qr: str | None = None,
 ) -> str:
-    """Build a safe NPCI `upi://pay` intent URI without triggering anti-fraud limit blocks.
+    """Build a safe NPCI `upi://pay` intent URI without triggering signature / limit errors.
 
     Rules:
-    - If `raw_qr` is an original `upi://pay?...` QR string, preserve signed/merchant
-      parameters (`mode`, `orgid`, `sign`, `mc`, `tr`, `mid`, `msid`, `mtid`, `purpose`, `url`)
-      verbatim and only supply `am` if missing or updated.
-    - NEVER inject a synthetic unsigned `tr=ART...` reference (Google Pay / NPCI flags
-      unsigned external `tr=` params as high-risk and rejects them with 'UPI limit exceeded').
+    1. Dynamic signed QR with MATCHING amount: return `raw_qr` 100% verbatim so its
+       NPCI cryptographic signature (`sign=`) stays intact.
+    2. Static QR (no `am=` in QR) or modified amount: STRIP signature/session params
+       (`sign`, `orgid`, `mode`, `purpose`, `url`, `mid`, `msid`, `mtid`, `tr`) because
+       appending/changing `am=` invalidates `sign=` and causes Google Pay to reject the
+       intent with the misleading 'UPI limit exceeded' error!
+    3. Emit only a clean NPCI minimal URI (`pa`, `pn`, optional valid 4-digit `mc`,
+       optional user-typed `tn`, `am`, `cu=INR`).
     """
     _ = transaction_reference  # tracked internally in DB only
+    target_amt = amount.quantize(Decimal("0.01"))
     raw = (raw_qr or "").strip()
+
     if raw.lower().startswith("upi://pay?"):
         try:
             query_str = raw.split("?", 1)[1]
-            # Preserve exact parameter order & original encoding except adding/replacing `am`
-            raw_pairs: list[tuple[str, str]] = []
-            seen_keys: set[str] = set()
-            for item in query_str.split("&"):
-                if "=" not in item:
-                    continue
-                k, v = item.split("=", 1)
-                k_low = k.strip().lower()
-                if not k_low or not v:
-                    continue
-                seen_keys.add(k_low)
-                if k_low == "am":
-                    # Only keep original `am` if dynamic QR already provided it; else replace below
-                    raw_pairs.append((k, f"{amount.quantize(Decimal('0.01'))}"))
-                else:
-                    raw_pairs.append((k, v))
-            if "pa" in seen_keys:
-                if "am" not in seen_keys:
-                    raw_pairs.append(("am", f"{amount.quantize(Decimal('0.01'))}"))
-                if "cu" not in seen_keys:
-                    raw_pairs.append(("cu", quote((currency or "INR").upper()[:8], safe="")))
-                if "tn" not in seen_keys and transaction_note and transaction_note.strip():
-                    raw_pairs.append(("tn", quote(transaction_note.strip()[:80], safe="")))
-                return "upi://pay?" + "&".join(f"{k}={v}" for k, v in raw_pairs)
+            orig_pa = _extract_raw_param(query_str, "pa")
+            orig_am_raw = _extract_raw_param(query_str, "am")
+            if orig_pa and orig_am_raw:
+                try:
+                    orig_am = Decimal(orig_am_raw.replace(",", "")).quantize(Decimal("0.01"))
+                except (InvalidOperation, ValueError):
+                    orig_am = None
+                # Preserve exact signed/dynamic QR verbatim ONLY when amount is unchanged
+                if orig_am is not None and orig_am == target_amt:
+                    return raw
         except Exception:
             pass
 
-    # Clean minimal URI fallback (NO synthetic unsigned `tr=`!)
+    # Clean minimal URI (NO broken `sign=`, NO `mode=02`, NO synthetic unsigned `tr=ART...`!)
     parts = [
         f"pa={quote(merchant_upi_id.strip(), safe='@._-')}",
-        f"pn={quote((merchant_name or 'Merchant').strip()[:80], safe='')}",
+        f"pn={quote((merchant_name or 'Merchant').strip()[:60], safe='')}",
     ]
-    if merchant_code and merchant_code.strip() and merchant_code.strip() != "0000":
-        parts.append(f"mc={quote(merchant_code.strip()[:16], safe='')}")
-    if transaction_note and transaction_note.strip():
-        parts.append(f"tn={quote(transaction_note.strip()[:80], safe='')}")
-    parts.append(f"am={amount.quantize(Decimal('0.01'))}")
+    mc_clean = (merchant_code or "").strip()
+    if mc_clean and mc_clean != "0000" and re.fullmatch(r"\d{4}", mc_clean):
+        parts.append(f"mc={mc_clean}")
+    tn_clean = _clean_upi_note(transaction_note)
+    if tn_clean:
+        parts.append(f"tn={quote(tn_clean, safe='')}")
+    parts.append(f"am={target_amt}")
     parts.append(f"cu={quote((currency or 'INR').upper()[:8], safe='')}")
     return "upi://pay?" + "&".join(parts)
 

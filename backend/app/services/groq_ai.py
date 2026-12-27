@@ -9,11 +9,15 @@ Rules:
 """
 from __future__ import annotations
 
+import base64
+import io
 import json
 import logging
+import re
 from typing import Any
 
 import httpx
+from PIL import Image, ImageOps
 
 from app.core.config import get_settings
 
@@ -165,3 +169,153 @@ def enhance_reply_with_groq(
             continue
 
     return None, None
+
+
+def _compress_image_for_groq(image_bytes: bytes, max_dim: int = 1024, quality: int = 80) -> str:
+    """Resize large mobile screenshots and encode as compact JPEG base64 (~60-150 KB)."""
+    with Image.open(io.BytesIO(image_bytes)) as img:
+        img = ImageOps.exif_transpose(img)
+        if img.mode not in ("RGB", "L"):
+            img = img.convert("RGB")
+        elif img.mode == "L":
+            img = img.convert("RGB")
+        w, h = img.size
+        longest = max(w, h)
+        if longest > max_dim:
+            scale = max_dim / float(longest)
+            img = img.resize(
+                (max(1, int(w * scale)), max(1, int(h * scale))),
+                Image.Resampling.BILINEAR,
+            )
+        out = io.BytesIO()
+        img.save(out, format="JPEG", quality=quality, optimize=True)
+        return base64.b64encode(out.getvalue()).decode("ascii")
+
+
+def _parse_json_object(raw_text: str) -> dict[str, Any] | None:
+    if not raw_text:
+        return None
+    cleaned = raw_text.strip()
+    fence = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", cleaned, re.DOTALL | re.IGNORECASE)
+    if fence:
+        cleaned = fence.group(1).strip()
+    else:
+        start = cleaned.find("{")
+        end = cleaned.rfind("}")
+        if start != -1 and end > start:
+            cleaned = cleaned[start : end + 1]
+    try:
+        parsed = json.loads(cleaned)
+        return parsed if isinstance(parsed, dict) else None
+    except Exception:
+        return None
+
+
+def analyze_screenshot_with_groq(
+    image_bytes: bytes,
+    *,
+    client_ocr_text: str | None = None,
+    filename: str = "",
+) -> dict[str, Any] | None:
+    """Extract structured payment fields from a screenshot using Groq Vision (`qwen/qwen3.8-27b`).
+
+    Returns a normalized dict on success or None to fall back cleanly to local Tesseract/RapidOCR.
+    Never logs raw images or sensitive bank details.
+    """
+    settings = get_settings()
+    api_key = (settings.GROQ_API_KEY or "").strip()
+    if not api_key or settings.APP_ENV == "test":
+        return None
+
+    try:
+        b64_jpeg = _compress_image_for_groq(image_bytes)
+    except Exception as exc:
+        logger.warning("Groq screenshot compression failed: %s", type(exc).__name__)
+        return None
+
+    system_prompt = (
+        "You extract structured data from Indian UPI payment and order screenshots "
+        "(Google Pay, PhonePe, Paytm, Amazon Pay, Zepto, Blinkit, Swiggy Instamart, "
+        "BigBasket, JioMart, Rapido, Uber, Ola, Zomato, Swiggy, bank SMS).\n"
+        "Respond with ONLY valid JSON (no prose) using these exact keys:\n"
+        "{\n"
+        '  "merchant_name": string or null,\n'
+        '  "amount": number or null,\n'
+        '  "amount_ambiguous": boolean,\n'
+        '  "transaction_date": "YYYY-MM-DD" or null,\n'
+        '  "transaction_time": string or null,\n'
+        '  "transaction_type": "EXPENSE" or "INCOME",\n'
+        '  "payment_app": "Google Pay"|"PhonePe"|"Paytm"|"Amazon Pay"|"BHIM UPI"|"CRED"|"UPI",\n'
+        '  "payment_mode": "UPI"|"Credit Card"|"Debit Card"|"Cash",\n'
+        '  "payment_status": "SUCCESS"|"FAILED"|"PENDING"|"REFUNDED"|"UNKNOWN",\n'
+        '  "upi_transaction_id": string or null,\n'
+        '  "category": "Groceries"|"Travel"|"Food"|"Shopping"|"Entertainment"|"Bills"|"Healthcare"|"Education"|"Others",\n'
+        '  "confidence": number between 0 and 1,\n'
+        '  "summary_text": short single-line merchant + status summary (no sensitive bank account numbers)\n'
+        "}\n"
+        "STRICT RULES:\n"
+        "1. For `amount`, extract ONLY the final amount actually paid/payable "
+        "(e.g. 'You Paid', 'Amount Paid', 'Paid', 'Grand Total', 'Total Paid', 'Ride Fare'). "
+        "NEVER pick MRP, Item Total, Subtotal, Delivery Fee, Handling Fee, GST, Discount, 'You Saved', or Wallet Balance.\n"
+        "2. If amount is unclear/missing or multiple conflicting totals appear, set amount=null and amount_ambiguous=true.\n"
+        "3. Merchant category rules:\n"
+        "   - Zepto, Swiggy Instamart, Blinkit, Grofers, BigBasket, JioMart, DMart -> Groceries\n"
+        "   - Rapido, Uber, Ola, Namma Yatri, inDrive, BluSmart, fuel/petrol/cab/auto -> Travel (Rapido is NEVER Groceries!)\n"
+        "   - Swiggy (food delivery), Zomato, restaurants, cafes -> Food\n"
+        "4. `transaction_type` is INCOME only when money was received/credited/refunded; otherwise EXPENSE.\n"
+        "5. If screenshot shows payment failed/declined/cancelled, set payment_status='FAILED'. If pending/processing, set 'PENDING'."
+    )
+
+    user_parts: list[dict[str, Any]] = [
+        {
+            "type": "text",
+            "text": (
+                f"Filename hint: {filename[:80]}\n"
+                + (f"Additional receipt text: {client_ocr_text.strip()[:800]}\n" if client_ocr_text and client_ocr_text.strip() else "")
+                + "Return only the JSON object."
+            ),
+        },
+        {
+            "type": "image_url",
+            "image_url": {"url": f"data:image/jpeg;base64,{b64_jpeg}"},
+        },
+    ]
+
+    primary = (settings.GROQ_MODEL or "qwen/qwen3.8-27b").strip()
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+    }
+
+    try:
+        with httpx.Client(timeout=12.0) as client:
+            resp = client.post(
+                GROQ_API_URL,
+                headers=headers,
+                json={
+                    "model": primary,
+                    "messages": [
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": user_parts},
+                    ],
+                    "temperature": 0.0,
+                    "max_tokens": 320,
+                },
+            )
+        if resp.status_code != 200:
+            logger.warning("Groq Vision (%s) returned HTTP %s", primary, resp.status_code)
+            return None
+        data = resp.json()
+        choices = data.get("choices") or []
+        if not choices:
+            return None
+        content = ((choices[0].get("message") or {}).get("content") or "").strip()
+        parsed = _parse_json_object(content)
+        if not parsed:
+            logger.warning("Groq Vision returned non-JSON payload")
+            return None
+        parsed["_model"] = primary
+        return parsed
+    except Exception as exc:
+        logger.warning("Groq Vision (%s) error: %s", primary, type(exc).__name__)
+        return None

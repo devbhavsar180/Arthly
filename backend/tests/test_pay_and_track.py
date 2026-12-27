@@ -150,9 +150,9 @@ def test_prepare_intent_callback_confirm_learning_and_dashboard_sync(client: Tes
     assert d1["payment_status"] == "INITIATED"
     assert d1["verification_status"] == "UNVERIFIED_CALLBACK"
 
-    # When raw_qr carries signed merchant params, preserve orgid/mode/sign/tr verbatim!
-    signed_qr = "upi://pay?pa=paytmqr28100505@paytm&pn=DemoShop&mc=5411&orgid=159002&mode=02&sign=MEUCIQABC&tr=ORIG999&cu=INR"
-    ps = client.post(
+    # 1. Dynamic signed QR with MATCHING amount: preserve orgid/mode/sign/tr verbatim!
+    dyn_signed_qr = "upi://pay?pa=paytmqr28100505@paytm&pn=DemoShop&mc=5411&orgid=159002&mode=02&sign=MEUCIQABC&tr=ORIG999&am=50.00&cu=INR"
+    ps_dyn = client.post(
         "/api/v1/payments/prepare-intent",
         headers=headers,
         json={
@@ -160,14 +160,34 @@ def test_prepare_intent_callback_confirm_learning_and_dashboard_sync(client: Tes
             "merchant_upi_id": "paytmqr28100505@paytm",
             "merchant_code": "5411",
             "amount": 50.0,
-            "raw_qr": signed_qr,
+            "raw_qr": dyn_signed_qr,
         },
     ).json()
-    assert "orgid=159002" in ps["upi_uri"]
-    assert "mode=02" in ps["upi_uri"]
-    assert "sign=MEUCIQABC" in ps["upi_uri"]
-    assert "tr=ORIG999" in ps["upi_uri"]
-    assert "am=50.00" in ps["upi_uri"]
+    assert ps_dyn["upi_uri"] == dyn_signed_qr
+    assert "am=" not in (ps_dyn["upi_uri_no_amount"] or "")
+    assert "sign=" not in (ps_dyn["upi_uri_no_amount"] or "")
+
+    # 2. Static signed QR (NO am=) with user-entered amount: MUST STRIP broken sign/orgid/mode/tr!
+    static_signed_qr = "upi://pay?pa=paytmqr28100505@paytm&pn=DemoShop&mc=5411&orgid=159002&mode=02&sign=MEUCIQABC&tr=ORIG999&cu=INR"
+    ps_stat = client.post(
+        "/api/v1/payments/prepare-intent",
+        headers=headers,
+        json={
+            "merchant_name": "DemoShop",
+            "merchant_upi_id": "paytmqr28100505@paytm",
+            "merchant_code": "5411",
+            "amount": 50.0,
+            "raw_qr": static_signed_qr,
+        },
+    ).json()
+    assert "sign=" not in ps_stat["upi_uri"]
+    assert "orgid=" not in ps_stat["upi_uri"]
+    assert "mode=" not in ps_stat["upi_uri"]
+    assert "tr=" not in ps_stat["upi_uri"]
+    assert "pa=paytmqr28100505@paytm" in ps_stat["upi_uri"]
+    assert "mc=5411" in ps_stat["upi_uri"]
+    assert "am=50.00" in ps_stat["upi_uri"]
+    assert "cu=INR" in ps_stat["upi_uri"]
 
     p2 = client.post(
         "/api/v1/payments/prepare-intent",

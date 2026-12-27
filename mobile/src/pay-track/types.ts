@@ -41,6 +41,7 @@ export interface ParsedQrResponse {
 export interface PrepareIntentResponse {
   upi_transaction_id: string;
   upi_uri: string;
+  upi_uri_no_amount?: string | null;
   transaction_reference: string;
   idempotency_key: string;
   payment_status: UpiPaymentStatus;

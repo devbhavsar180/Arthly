@@ -688,4 +688,70 @@ def test_financial_advice_intent_and_groq_fallback(client: TestClient):
     assert msg["metadata_json"]["ai_engine"] == "sql-local"
 
 
+def test_groq_vision_normalization_and_merchant_rules():
+    from app.services.screenshot_ocr import _normalize_groq_extraction
+
+    # 1. Rapido MUST ALWAYS map to Travel even if Groq wrongly returns Groceries!
+    rapido = _normalize_groq_extraction({
+        "merchant_name": "Rapido Bike",
+        "amount": 115.5,
+        "amount_ambiguous": False,
+        "transaction_date": "2026-12-27",
+        "transaction_type": "EXPENSE",
+        "payment_app": "Google Pay",
+        "payment_mode": "UPI",
+        "payment_status": "SUCCESS",
+        "category": "Groceries",  # intentionally wrong model output
+        "confidence": 0.9,
+        "summary_text": "Paid to Rapido Bike ₹115.50",
+    })
+    assert rapido["merchant_name"] == "Rapido"
+    assert rapido["category"] == "Travel"
+    assert rapido["amount"] == 115.5
+    assert rapido["payment_status"] == "SUCCESS"
+    assert rapido["confidence"] >= 0.85
+
+    # 2. Grocery apps MUST map to Groceries
+    for name, expected in [
+        ("Zepto Marketplace", "Zepto"),
+        ("Swiggy Instamart", "Swiggy Instamart"),
+        ("Blinkit", "Blinkit"),
+        ("BigBasket", "BigBasket"),
+        ("JioMart", "JioMart"),
+    ]:
+        out = _normalize_groq_extraction({
+            "merchant_name": name,
+            "amount": 320,
+            "payment_status": "SUCCESS",
+            "category": "Others",
+            "confidence": 0.88,
+        })
+        assert out["merchant_name"] == expected
+        assert out["category"] == "Groceries"
+
+    # 3. Ambiguous amount -> never guess, low confidence & confirmation prompt
+    amb = _normalize_groq_extraction({
+        "merchant_name": "Zepto",
+        "amount": 499,
+        "amount_ambiguous": True,
+        "payment_status": "SUCCESS",
+        "confidence": 0.92,
+    })
+    assert amb["amount"] is None
+    assert amb["confidence"] <= 0.45
+    assert "Multiple amounts" in (amb["confirmation_message"] or "")
+
+    # 4. Failed payment -> warning confirmation message
+    fail = _normalize_groq_extraction({
+        "merchant_name": "Uber India",
+        "amount": 210,
+        "payment_status": "FAILED",
+        "category": "Others",
+        "confidence": 0.85,
+    })
+    assert fail["merchant_name"] == "Uber"
+    assert fail["category"] == "Travel"
+    assert "FAILED" in (fail["confirmation_message"] or "")
+
+
 

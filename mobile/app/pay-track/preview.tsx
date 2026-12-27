@@ -75,7 +75,7 @@ export default function PayTrackPreviewScreen() {
   const selectedAppName =
     apps.find((a) => a.packageName === selectedPkg)?.appName || "UPI App";
 
-  const handleContinuePayment = async () => {
+  const handleContinuePayment = async (omitAmount = false) => {
     const amt = Number(amount);
     if (!Number.isFinite(amt) || amt <= 0) {
       Alert.alert("Amount Required", "Please enter a valid positive payment amount.");
@@ -100,6 +100,11 @@ export default function PayTrackPreviewScreen() {
         raw_qr: params.rawQr || null,
       });
 
+      const targetUri =
+        omitAmount && prepared.upi_uri_no_amount
+          ? prepared.upi_uri_no_amount
+          : prepared.upi_uri;
+
       if (Platform.OS !== "android" || !UpiIntentModule?.launchUpiPayment) {
         Alert.alert(
           "Android Required",
@@ -120,7 +125,7 @@ export default function PayTrackPreviewScreen() {
 
       try {
         callbackRes = await UpiIntentModule.launchUpiPayment(
-          prepared.upi_uri,
+          targetUri,
           selectedPkg || null
         );
       } catch (nativeErr: any) {
@@ -268,7 +273,7 @@ export default function PayTrackPreviewScreen() {
           <TouchableOpacity
             style={[styles.payBtn, launching && { opacity: 0.6 }]}
             disabled={launching}
-            onPress={handleContinuePayment}
+            onPress={() => handleContinuePayment(false)}
           >
             {launching ? (
               <ActivityIndicator color="#fff" />
@@ -278,6 +283,17 @@ export default function PayTrackPreviewScreen() {
                 <Text style={styles.payBtnText}>Continue to {selectedAppName}</Text>
               </>
             )}
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.altPayBtn, launching && { opacity: 0.6 }]}
+            disabled={launching}
+            onPress={() => handleContinuePayment(true)}
+          >
+            <Ionicons name="open-outline" size={16} color={colors.brand} />
+            <Text style={styles.altPayBtnText}>
+              Open {selectedAppName} (Enter Amount Inside App)
+            </Text>
           </TouchableOpacity>
 
           <View style={styles.fallbackRow}>
@@ -430,6 +446,18 @@ const createStyles = (colors: AppThemeColors) =>
       marginTop: 4,
     },
     payBtnText: { color: "#fff", fontSize: 15, fontWeight: "800" },
+    altPayBtn: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 6,
+      paddingVertical: 12,
+      borderRadius: 14,
+      backgroundColor: colors.brandSoft,
+      borderWidth: 1,
+      borderColor: colors.brand,
+    },
+    altPayBtnText: { fontSize: 13, fontWeight: "700", color: colors.brand },
     fallbackRow: { flexDirection: "row", gap: 8 },
     fallbackBtn: {
       flex: 1,

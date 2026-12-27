@@ -217,7 +217,7 @@ export default function ScreenshotImportScreen() {
           <View style={styles.card}>
             <ActivityIndicator color={colors.brand} />
             <Text style={styles.analyzingText}>
-              Extracting amount, merchant, category, date & UTR...
+              Scanning with Arthly AI Vision (amount, merchant, category, date &amp; status)...
             </Text>
           </View>
         )}
@@ -353,7 +353,11 @@ export default function ScreenshotImportScreen() {
                 disabled={confirming}
               >
                 <Text style={styles.confirmText}>
-                  {confirming ? "Saving..." : "Confirm & Save Expense"}
+                  {confirming
+                    ? "Saving..."
+                    : txType === "INCOME"
+                    ? "Confirm & Save Income"
+                    : "Confirm & Save Expense"}
                 </Text>
               </TouchableOpacity>
             </View>
