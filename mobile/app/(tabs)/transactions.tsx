@@ -1,4 +1,5 @@
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
   ActivityIndicator,
   Alert,
@@ -21,7 +22,7 @@ import { formatCurrency, formatDisplayDate } from "@/lib/format";
 import { Transaction, TransactionType } from "@/types";
 
 export default function TransactionsScreen() {
-  const { currencySymbol } = useAuth();
+  const { user, currencySymbol } = useAuth();
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
@@ -33,13 +34,42 @@ export default function TransactionsScreen() {
   const [loadError, setLoadError] = useState("");
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const lastLoadedRef = useRef<{ filterKey: string; at: number }>({ filterKey: "", at: 0 });
+  const hasItemsRef = useRef(false);
+  const cacheKey = user?.id ? `arthly_tx_cache_${user.id}` : null;
 
   const fmt = (v: number) => formatCurrency(v, currencySymbol);
 
+  useEffect(() => {
+    if (!cacheKey) return;
+    AsyncStorage.getItem(cacheKey)
+      .then((raw) => {
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed?.items)) {
+          if (parsed.items.length > 0) hasItemsRef.current = true;
+          setItems((prev) => (prev.length > 0 ? prev : parsed.items));
+          if (parsed.totals) setTotals(parsed.totals);
+          setLoading(false);
+        }
+      })
+      .catch(() => {});
+  }, [cacheKey]);
+
   const loadList = useCallback(
-    async (isRefresh = false) => {
+    async (isRefresh = false, force = false) => {
+      const filterKey = `${search.trim()}|${typeFilter}|${sortBy}`;
+      if (
+        !isRefresh &&
+        !force &&
+        lastLoadedRef.current.filterKey === filterKey &&
+        Date.now() - lastLoadedRef.current.at < 30_000
+      ) {
+        return;
+      }
+
       if (isRefresh) setRefreshing(true);
-      else setLoading(true);
+      else if (!hasItemsRef.current) setLoading(true);
       setLoadError("");
       try {
         const res = await mobileApi.listTransactions({
@@ -49,12 +79,21 @@ export default function TransactionsScreen() {
           sort_order: "desc",
           page_size: 100,
         });
-        setItems(res.items);
-        setTotals({
+        const nextTotals = {
           income: res.total_income,
           expenses: res.total_expenses,
           net: res.net_balance,
-        });
+        };
+        hasItemsRef.current = res.items.length > 0;
+        setItems(res.items);
+        setTotals(nextTotals);
+        lastLoadedRef.current = { filterKey, at: Date.now() };
+        if (cacheKey && !search.trim() && !typeFilter && sortBy === "date") {
+          AsyncStorage.setItem(
+            cacheKey,
+            JSON.stringify({ items: res.items, totals: nextTotals })
+          ).catch(() => {});
+        }
       } catch (err: any) {
         setLoadError(err?.message || "Could not load transactions. Please retry.");
       } finally {
@@ -62,12 +101,12 @@ export default function TransactionsScreen() {
         setRefreshing(false);
       }
     },
-    [search, typeFilter, sortBy]
+    [search, typeFilter, sortBy, cacheKey]
   );
 
   useFocusEffect(
     useCallback(() => {
-      loadList(false);
+      loadList(false, false);
     }, [loadList])
   );
 
@@ -79,7 +118,7 @@ export default function TransactionsScreen() {
         style: "destructive",
         onPress: async () => {
           await mobileApi.deleteTransaction(tx.id);
-          loadList(false);
+          loadList(false, true);
         },
       },
     ]);
@@ -98,7 +137,7 @@ export default function TransactionsScreen() {
             placeholder="Search by title..."
             placeholderTextColor={colors.textLight}
             returnKeyType="search"
-            onSubmitEditing={() => loadList(false)}
+            onSubmitEditing={() => loadList(false, true)}
           />
         </View>
 
@@ -162,7 +201,7 @@ export default function TransactionsScreen() {
             {loadError}
           </Text>
           <TouchableOpacity
-            onPress={() => loadList(false)}
+            onPress={() => loadList(false, true)}
             style={{
               backgroundColor: colors.amber,
               paddingHorizontal: 10,

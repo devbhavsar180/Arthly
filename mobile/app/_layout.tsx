@@ -16,9 +16,8 @@ import {
   ensureThreeDayReminderScheduled,
   registerForPushNotificationsAsync,
 } from "@/lib/notifications";
-import { mobileApi, wakeServerQuietly } from "@/lib/api";
+import { mobileApi } from "@/lib/api";
 import { checkAndDownloadUpdateSafely } from "@/lib/updates";
-import { COLORS } from "@/lib/format";
 
 const { ShareIntentModule } = NativeModules;
 
@@ -28,22 +27,23 @@ function RootNavigator() {
   const segments = useSegments();
   const router = useRouter();
   const pendingShareUri = useRef<string | null>(null);
+  const setupUserIdRef = useRef<string | null>(null);
+  const userId = user?.id || null;
 
-  // Warm up Render server + silent background EAS OTA check on app launch
+  // Delay background EAS OTA check so initial dashboard opens instantaneously
   useEffect(() => {
-    wakeServerQuietly().catch(() => {});
-    checkAndDownloadUpdateSafely().catch(() => {});
+    const timer = setTimeout(() => {
+      checkAndDownloadUpdateSafely().catch(() => {});
+    }, 4500);
+    return () => clearTimeout(timer);
   }, []);
 
-  // Register Expo push token, refresh listener, and notification tap deep links
+  // Register notification listeners immediately; defer network push/pref sync so Home loads first
   useEffect(() => {
-    if (!user) return;
-    registerForPushNotificationsAsync().catch(() => {});
-    // Respect user preference; never reset an already-active 3-day schedule on app launch
-    mobileApi
-      .getNotificationPreferences()
-      .then((prefs) => ensureThreeDayReminderScheduled(prefs.reminders_enabled !== false))
-      .catch(() => ensureThreeDayReminderScheduled(true));
+    if (!userId) {
+      setupUserIdRef.current = null;
+      return;
+    }
 
     const refreshSub = addPushTokenRefreshListener();
     const tapSub = addNotificationResponseListener((actionUrl) => {
@@ -53,11 +53,26 @@ function RootNavigator() {
         // ignore unknown route
       }
     });
+
+    // Only run remote sync ONCE per session userId (prevents double-firing after /auth/me refresh!)
+    let syncTimer: ReturnType<typeof setTimeout> | null = null;
+    if (setupUserIdRef.current !== userId) {
+      setupUserIdRef.current = userId;
+      syncTimer = setTimeout(() => {
+        registerForPushNotificationsAsync().catch(() => {});
+        mobileApi
+          .getNotificationPreferences()
+          .then((prefs) => ensureThreeDayReminderScheduled(prefs.reminders_enabled !== false))
+          .catch(() => ensureThreeDayReminderScheduled(true));
+      }, 3000);
+    }
+
     return () => {
+      if (syncTimer) clearTimeout(syncTimer);
       refreshSub.remove();
       tapSub.remove();
     };
-  }, [user, router]);
+  }, [userId, router]);
 
   useEffect(() => {
     if (Platform.OS !== "android" || !ShareIntentModule) return;

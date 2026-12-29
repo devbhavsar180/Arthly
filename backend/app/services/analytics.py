@@ -71,7 +71,12 @@ def build_dashboard_data(
     else:
         active_start, active_end = month_start, month_end
 
-    # Base query for user's transactions
+    # Bound SQL query to active period + selected year + previous month (avoids scanning full history!)
+    year_start = date(sel_year, 1, 1)
+    year_end = date(sel_year, 12, 31)
+    query_start = min(year_start, prev_start, active_start)
+    query_end = max(year_end, prev_end, active_end)
+
     base_q = (
         db.query(Transaction)
         .options(joinedload(Transaction.category))
@@ -80,7 +85,14 @@ def build_dashboard_data(
     if category_id:
         base_q = base_q.filter(Transaction.category_id == category_id)
 
-    all_txs = base_q.order_by(Transaction.transaction_date.desc(), Transaction.created_at.desc()).all()
+    all_txs = (
+        base_q.filter(
+            Transaction.transaction_date >= query_start,
+            Transaction.transaction_date <= query_end,
+        )
+        .order_by(Transaction.transaction_date.desc(), Transaction.created_at.desc())
+        .all()
+    )
 
     # 1) All-time / filtered cards & Selected Month vs Previous Month
     # Cards reflect the active filtered period if date range or month/year is chosen,
@@ -276,8 +288,17 @@ def build_dashboard_data(
                 )
             )
 
-    # 6) Recent Transactions (latest 10 within active period, or overall if period is empty)
-    recent_source = period_txs[:10] if period_txs else all_txs[:10]
+    # 6) Recent Transactions (latest 10 within active period, or fallback query of latest 10 overall)
+    if period_txs:
+        recent_source = period_txs[:10]
+    elif all_txs:
+        recent_source = all_txs[:10]
+    else:
+        recent_source = (
+            base_q.order_by(Transaction.transaction_date.desc(), Transaction.created_at.desc())
+            .limit(10)
+            .all()
+        )
     recent_transactions = [serialize_transaction(tx) for tx in recent_source]
 
     return DashboardResponse(

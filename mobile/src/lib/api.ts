@@ -58,6 +58,9 @@ const DEFAULT_API_BASE =
     : PROD_API_BASE);
 
 let cachedApiBase: string | null = null;
+let wakePromise: Promise<boolean> | null = null;
+let lastHealthOkAt = 0;
+const inFlightGets = new Map<string, Promise<any>>();
 
 function isLoopbackUrl(url: string): boolean {
   return /^https?:\/\/(10\.0\.2\.2|localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(url.trim());
@@ -76,20 +79,44 @@ export async function getApiBaseUrl(): Promise<string> {
   return resolved;
 }
 
-export async function wakeServerQuietly(): Promise<void> {
-  try {
-    const base = await getApiBaseUrl();
-    const healthUrl = base.replace(/\/api\/v1\/?$/, "") + "/health";
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 35000);
+/**
+ * Single-flight wake gate for Render free-tier hibernation.
+ * Ensures only ONE /health request hits a sleeping Render instance at a time,
+ * preventing `x-render-routing: hibernate-rate-limited` (HTTP 429) storms.
+ */
+async function ensureServerAwake(force = false): Promise<boolean> {
+  if (!force && Date.now() - lastHealthOkAt < 45_000) return true;
+  if (wakePromise) return wakePromise;
+  wakePromise = (async () => {
     try {
-      await fetch(healthUrl, { method: "GET", signal: ctrl.signal });
+      const base = await getApiBaseUrl();
+      const healthUrl = base.replace(/\/api\/v1\/?$/, "") + "/health";
+      const delays = force ? [3000, 6000] : [0, 4500];
+      for (const delay of delays) {
+        if (delay > 0) await sleep(delay);
+        try {
+          const res = await fetchWithTimeout(healthUrl, { method: "GET" }, 18000);
+          if (res.ok) {
+            lastHealthOkAt = Date.now();
+            return true;
+          }
+          if (res.status !== 429 && res.status !== 502 && res.status !== 503 && res.status !== 504) {
+            return true;
+          }
+        } catch {
+          // continue calm retry
+        }
+      }
+      return false;
     } finally {
-      clearTimeout(timer);
+      wakePromise = null;
     }
-  } catch {
-    // Non-fatal wake-up ping
-  }
+  })();
+  return wakePromise;
+}
+
+export async function wakeServerQuietly(): Promise<void> {
+  await ensureServerAwake(false).catch(() => {});
 }
 
 export async function setApiBaseUrl(url: string): Promise<string> {
@@ -201,7 +228,7 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function request<T>(
+async function executeRequest<T>(
   path: string,
   options: RequestInit = {},
   retryOn401 = true,
@@ -222,46 +249,55 @@ async function request<T>(
 
   let res: Response;
   try {
-    res = await fetchWithTimeout(`${base}${path}`, { ...options, headers }, isIdempotentGet ? 30000 : 45000);
+    res = await fetchWithTimeout(`${base}${path}`, { ...options, headers }, isIdempotentGet ? 20000 : 38000);
   } catch (err: any) {
-    // Auto-retry idempotent GET requests when Render is waking up or network blips
-    if (isIdempotentGet && transientAttempt < 2) {
-      await sleep(transientAttempt === 0 ? 1500 : 3500);
-      return request<T>(path, options, retryOn401, transientAttempt + 1);
+    // Coordinate retries through single-flight wake lock instead of parallel retry storms
+    if (isIdempotentGet && transientAttempt < 1) {
+      await ensureServerAwake(true);
+      return executeRequest<T>(path, options, retryOn401, transientAttempt + 1);
     }
     const isTimeout = err?.name === "AbortError";
     throw new ApiError(
       isTimeout
-        ? `Arthly server (${base}) is waking up. Please wait a moment and tap Retry.`
-        : `Cannot connect to Arthly server at ${base}. Please check internet and tap Retry.`,
+        ? "Arthly server is waking up. Please wait a moment and tap Retry."
+        : "Cannot connect to Arthly server. Please check internet and tap Retry.",
       0
     );
   }
 
   if (
     isIdempotentGet &&
-    transientAttempt < 2 &&
+    transientAttempt < 1 &&
     (res.status === 429 || res.status === 502 || res.status === 503 || res.status === 504)
   ) {
-    const retryAfterSec = Number(res.headers.get("retry-after"));
-    const waitMs =
-      Number.isFinite(retryAfterSec) && retryAfterSec > 0 && retryAfterSec <= 10
-        ? retryAfterSec * 1000
-        : transientAttempt === 0
-        ? 2000
-        : 4000;
-    await sleep(waitMs);
-    return request<T>(path, options, retryOn401, transientAttempt + 1);
+    // Wait on ONE shared wake probe instead of slamming Render's hibernate limiter with parallel retries
+    const isHibernateLimit =
+      res.headers.get("x-render-routing") === "hibernate-rate-limited" || res.status === 429;
+    if (isHibernateLimit) {
+      await ensureServerAwake(true);
+    } else {
+      const retryAfterSec = Number(res.headers.get("retry-after"));
+      const waitMs =
+        Number.isFinite(retryAfterSec) && retryAfterSec > 0 && retryAfterSec <= 8
+          ? retryAfterSec * 1000
+          : 2500;
+      await sleep(waitMs);
+    }
+    return executeRequest<T>(path, options, retryOn401, transientAttempt + 1);
+  }
+
+  if (res.ok) {
+    lastHealthOkAt = Date.now();
   }
 
   if (res.status === 401 && retryOn401 && (await getRefreshToken())) {
     const refreshed = await tryRefreshToken();
     if (refreshed === "ok") {
-      return request<T>(path, options, false, transientAttempt);
+      return executeRequest<T>(path, options, false, transientAttempt);
     }
     if (refreshed === "transient") {
       throw new ApiError(
-        "Server is waking up or unreachable. Your login session is preserved — please try again.",
+        "Server is waking up. Your login session is saved — please tap Retry in a moment.",
         503
       );
     }
@@ -284,12 +320,9 @@ async function request<T>(
     }
     if (!hasDetail) {
       if (res.status === 429) {
-        const retryAfter = res.headers.get("retry-after");
-        message = retryAfter
-          ? `Server is temporarily busy (rate limit). Please wait ${retryAfter} seconds and try again.`
-          : "Too many requests right now (Render/proxy limit). Please wait a few seconds and try again.";
+        message = "Server is waking up from sleep. Please wait 5 seconds and tap Retry.";
       } else if (res.status === 502 || res.status === 503 || res.status === 504) {
-        message = "Server is waking up or temporarily unavailable. Please wait 30 seconds and retry.";
+        message = "Server is waking up. Please wait 15–20 seconds and tap Retry.";
       }
     }
     throw new ApiError(message, res.status);
@@ -297,6 +330,26 @@ async function request<T>(
 
   if (res.status === 204) return undefined as T;
   return res.json();
+}
+
+async function request<T>(
+  path: string,
+  options: RequestInit = {},
+  retryOn401 = true,
+  transientAttempt = 0
+): Promise<T> {
+  const method = (options.method || "GET").toUpperCase();
+  // Deduplicate identical concurrent GET requests so screens never send duplicate hits
+  if (method === "GET" && transientAttempt === 0) {
+    const existing = inFlightGets.get(path);
+    if (existing) return existing as Promise<T>;
+    const p = executeRequest<T>(path, options, retryOn401, 0).finally(() => {
+      inFlightGets.delete(path);
+    });
+    inFlightGets.set(path, p);
+    return p;
+  }
+  return executeRequest<T>(path, options, retryOn401, transientAttempt);
 }
 
 function buildQuery(params: Record<string, string | number | boolean | undefined | null>) {

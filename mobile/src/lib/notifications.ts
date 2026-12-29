@@ -6,11 +6,14 @@
  * - Handles foreground presentation and tap navigation
  * - Schedules local daily bill/expense reminder when enabled
  */
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import Constants from "expo-constants";
 import * as Device from "expo-device";
 import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
 import { mobileApi } from "@/lib/api";
+
+const LAST_SYNCED_PUSH_TOKEN_KEY = "arthly_last_synced_push_token_v1";
 
 // Ensure notifications are shown cleanly even while the app is open in foreground
 Notifications.setNotificationHandler({
@@ -91,10 +94,15 @@ export async function registerForPushNotificationsAsync(): Promise<{
     const pushTokenData = await Notifications.getExpoPushTokenAsync({ projectId });
     const token = pushTokenData?.data || null;
     if (token) {
-      await mobileApi.updateNotificationPreferences({
-        push_enabled: true,
-        expo_push_token: token,
-      });
+      // Skip redundant PUT /notifications/preferences on every launch if token didn't change
+      const prevToken = await AsyncStorage.getItem(LAST_SYNCED_PUSH_TOKEN_KEY).catch(() => null);
+      if (prevToken !== token) {
+        await mobileApi.updateNotificationPreferences({
+          push_enabled: true,
+          expo_push_token: token,
+        });
+        await AsyncStorage.setItem(LAST_SYNCED_PUSH_TOKEN_KEY, token).catch(() => {});
+      }
     }
     return { granted: true, token };
   } catch (err: any) {
@@ -161,10 +169,6 @@ export async function ensureThreeDayReminderScheduled(enabled: boolean): Promise
   }
 }
 
-export async function scheduleLocalDailyReminder(enabled: boolean): Promise<void> {
-  return ensureThreeDayReminderScheduled(enabled);
-}
-
 export async function sendInstantLocalNotification(
   title: string,
   body: string,
@@ -220,6 +224,7 @@ export function addPushTokenRefreshListener() {
     if (typeof tok === "string" && tok.startsWith("ExponentPushToken[")) {
       try {
         await mobileApi.updateNotificationPreferences({ expo_push_token: tok });
+        await AsyncStorage.setItem(LAST_SYNCED_PUSH_TOKEN_KEY, tok).catch(() => {});
       } catch {
         // retry on next launch
       }

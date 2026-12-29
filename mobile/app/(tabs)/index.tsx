@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
   ActivityIndicator,
@@ -41,6 +41,7 @@ export default function HomeDashboardScreen() {
   const [refreshing, setRefreshing] = useState(false);
 
   const cacheKey = user?.id ? `arthly_dash_cache_${user.id}_${year}_${month}` : null;
+  const lastLoadedRef = useRef<{ key: string; at: number }>({ key: "", at: 0 });
 
   // Immediately restore cached dashboard so updates / cold starts never show blank ₹0.00
   useEffect(() => {
@@ -56,36 +57,52 @@ export default function HomeDashboardScreen() {
       .catch(() => {});
   }, [cacheKey]);
 
-  const loadData = useCallback(async () => {
-    setLoadError("");
-    try {
-      const [dashRes, budRes, notifRes] = await Promise.allSettled([
-        mobileApi.getDashboard({ month, year }),
-        mobileApi.getBudgets({ month, year }),
-        mobileApi.listNotifications(true),
-      ]);
-      if (dashRes.status === "fulfilled") {
-        setData(dashRes.value);
-        if (cacheKey) {
-          AsyncStorage.setItem(cacheKey, JSON.stringify(dashRes.value)).catch(() => {});
-        }
-      } else {
-        const reason = dashRes.reason;
-        setLoadError(
-          reason?.message || "Could not load your latest data. Server may be waking up."
-        );
+  const loadData = useCallback(
+    async (force = false) => {
+      const periodKey = `${user?.id || "anon"}_${year}_${month}`;
+      // Skip redundant re-fetches when quickly switching tabs (45s fresh window)
+      if (
+        !force &&
+        lastLoadedRef.current.key === periodKey &&
+        Date.now() - lastLoadedRef.current.at < 45_000
+      ) {
+        setRefreshing(false);
+        return;
       }
-      if (budRes.status === "fulfilled") setBudgets(budRes.value);
-      if (notifRes.status === "fulfilled") setUnreadCount(notifRes.value.unread_count || 0);
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [cacheKey, month, year]);
+
+      setLoadError("");
+      try {
+        // Step 1: Load Dashboard FIRST (avoids parallel cold-start burst / Render 429)
+        const dash = await mobileApi.getDashboard({ month, year });
+        setData(dash);
+        lastLoadedRef.current = { key: periodKey, at: Date.now() };
+        if (cacheKey) {
+          AsyncStorage.setItem(cacheKey, JSON.stringify(dash)).catch(() => {});
+        }
+        setLoading(false);
+
+        // Step 2: Quietly fetch budgets + unread count (limit=1 instead of 200 full rows!)
+        const [budRes, notifRes] = await Promise.allSettled([
+          mobileApi.getBudgets({ month, year }),
+          mobileApi.listNotifications(true, 1),
+        ]);
+        if (budRes.status === "fulfilled") setBudgets(budRes.value);
+        if (notifRes.status === "fulfilled") setUnreadCount(notifRes.value.unread_count || 0);
+      } catch (err: any) {
+        setLoadError(
+          err?.message || "Could not load your latest data. Server may be waking up."
+        );
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [cacheKey, month, year, user?.id]
+  );
 
   useFocusEffect(
     useCallback(() => {
-      loadData();
+      loadData(false);
     }, [loadData])
   );
 
@@ -130,7 +147,7 @@ export default function HomeDashboardScreen() {
             refreshing={refreshing}
             onRefresh={() => {
               setRefreshing(true);
-              loadData();
+              loadData(true);
             }}
             tintColor={colors.brand}
           />
@@ -206,7 +223,7 @@ export default function HomeDashboardScreen() {
             <TouchableOpacity
               onPress={() => {
                 setRefreshing(true);
-                loadData();
+                loadData(true);
               }}
               style={{
                 backgroundColor: colors.amber,
